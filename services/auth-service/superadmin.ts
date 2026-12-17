@@ -17,9 +17,10 @@ import {
   createSuperAdminSessionPg,
   createUserPg,
   getOrganizationByIdPg,
-  getUserByIdPg,
   isEmailTakenPg,
   listAllUsersPg,
+  listCasesPg,
+  listDocumentsPg,
   listOrganizationsPg,
   listUsersByOrgPg,
   recordAuditPg,
@@ -28,10 +29,9 @@ import {
   revokeSuperAdminSessionPg,
   updateOrganizationPg,
   updateSuperAdminFlashPg,
-  updateUserPg,
   upsertSuperAdminPg,
 } from '../../src/db/repository.ts';
-import type { PlanId, SuperAdminRecord, SuperAdminSessionRecord } from '../../server/types.ts';
+import type { OrganizationRecord, PlanId, SuperAdminRecord, SuperAdminSessionRecord } from '../../server/types.ts';
 import { asyncHandler } from '../shared/helpers.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -72,7 +72,9 @@ export function clearSuperAdminCookie(req: Request, res: Response): void {
   });
 }
 
-export async function issueSuperAdminSessionPg(superAdminId: string): Promise<{ rawToken: string; session: SuperAdminSessionRecord }> {
+export async function issueSuperAdminSessionPg(
+  superAdminId: string,
+): Promise<{ rawToken: string; session: SuperAdminSessionRecord }> {
   const rawToken = randomToken(32);
   const session = await createSuperAdminSessionPg(superAdminId, rawToken, SUPERADMIN_TTL_MS);
   return { rawToken, session };
@@ -139,113 +141,190 @@ async function renderPage(
   req: SuperAdminRequest,
   res: Response,
   template: string,
-  title: string,
-  section: string,
-  locals: Record<string, unknown>,
-  statusCode = 200,
+  options: {
+    title: string;
+    activeNav: 'dashboard' | 'tenants' | 'create';
+    data?: Record<string, unknown>;
+    error?: string;
+    status?: number;
+  },
 ): Promise<void> {
-  const body = await ejs.renderFile(path.join(VIEWS_DIR, `${template}.ejs`), locals);
+  const body = await ejs.renderFile(path.join(VIEWS_DIR, template), options.data ?? {});
   const html = await ejs.renderFile(path.join(VIEWS_DIR, 'layout.ejs'), {
-    title,
-    section,
+    title: options.title,
+    activeNav: options.activeNav,
     superAdmin: req.superAdmin,
     flash: await consumeFlash(req.superAdminSession),
+    error: options.error ?? '',
     body,
   });
-  res.status(statusCode).type('html').send(html);
+  res.status(options.status ?? 200).type('html').send(html);
+}
+
+async function loadTenantDetailDataPg(tenant: OrganizationRecord) {
+  const [users, orgCases, orgDocs] = await Promise.all([
+    listUsersByOrgPg(tenant.id),
+    listCasesPg(tenant.id),
+    listDocumentsPg(tenant.id, false),
+  ]);
+  const sortedUsers = [...users].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return {
+    tenant,
+    users: sortedUsers,
+    counts: {
+      users: sortedUsers.length,
+      cases: orgCases.length,
+      documents: orgDocs.length,
+    },
+  };
 }
 
 export function createSuperAdminRouterPg(): express.Router {
   const router = express.Router();
 
-  router.use(requireSuperAdmin);
-  router.use((req, res, next) => {
-    if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
-      verifySameOrigin(req, res, next);
-      return;
-    }
-    next();
-  });
+  router.get(
+    '/login',
+    asyncHandler(async (req: Request, res: Response) => {
+      const raw = req.cookies?.[SUPERADMIN_COOKIE] as string | undefined;
+      if (await resolveSuperAdminSessionPg(raw)) {
+        res.redirect('/superadmin');
+        return;
+      }
+      res.redirect('/');
+    }),
+  );
 
-  router.get('/', (_req, res) => res.redirect('/superadmin/organizaciones'));
+  const handleLogout = asyncHandler(async (req: Request, res: Response) => {
+    const raw = req.cookies?.[SUPERADMIN_COOKIE] as string | undefined;
+    await revokeSuperAdminSessionPg(raw);
+    clearSuperAdminCookie(req, res);
+    res.redirect('/');
+  });
+  router.post('/logout', verifySameOrigin, handleLogout);
+  router.post('/salir', verifySameOrigin, handleLogout);
+
+  router.use(requireSuperAdmin);
 
   router.get(
-    '/organizaciones',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const search = String(req.query.search ?? '').trim();
-      const status = String(req.query.status ?? '').trim();
-      const plan = String(req.query.plan ?? '').trim();
-      const lower = search.toLowerCase();
-
-      const [orgs, allUsers] = await Promise.all([listOrganizationsPg(), listAllUsersPg()]);
+    '/',
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const [allOrgs, allUsers] = await Promise.all([listOrganizationsPg(), listAllUsersPg()]);
       const userCounts = new Map<string, number>();
       for (const u of allUsers) {
         userCounts.set(u.organizationId, (userCounts.get(u.organizationId) ?? 0) + 1);
       }
+      const sortedOrgs = [...allOrgs].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const stats = {
+        tenants: sortedOrgs.length,
+        active: sortedOrgs.filter((o) => o.status === 'active').length,
+        suspended: sortedOrgs.filter((o) => o.status === 'suspended').length,
+        users: allUsers.length,
+      };
+      const recentTenants = sortedOrgs.slice(0, 8).map((org) => ({
+        ...org,
+        userCount: userCounts.get(org.id) ?? 0,
+      }));
+      await renderPage(req, res, 'dashboard.ejs', {
+        title: 'Resumen',
+        activeNav: 'dashboard',
+        data: { stats, recentTenants },
+      });
+    }),
+  );
 
-      const filtered = orgs
-        .filter((org) => {
-          if (status && org.status !== status) return false;
-          if (plan && org.plan !== plan) return false;
-          if (lower && !org.name.toLowerCase().includes(lower) && !org.slug.toLowerCase().includes(lower)) return false;
-          return true;
-        })
-        .map((org) => ({ ...org, usersCount: userCounts.get(org.id) ?? 0 }));
+  router.get('/organizaciones', (_req, res) => res.redirect('/superadmin/tenants'));
 
-      const paged = paginate(filtered, req.query.page, 20);
-      await renderPage(req, res, 'organizations', 'Organizaciones', 'organizations', {
-        organizations: paged.data,
-        meta: paged.meta,
-        filters: { search, status, plan },
+  router.get(
+    '/tenants',
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const [allOrgs, allUsers] = await Promise.all([listOrganizationsPg(), listAllUsersPg()]);
+      const userCounts = new Map<string, number>();
+      for (const u of allUsers) {
+        userCounts.set(u.organizationId, (userCounts.get(u.organizationId) ?? 0) + 1);
+      }
+      const enriched = [...allOrgs]
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map((org) => ({ ...org, userCount: userCounts.get(org.id) ?? 0 }));
+      const paged = paginate(enriched, req.query.page, 15, 50);
+      await renderPage(req, res, 'tenants/index.ejs', {
+        title: 'Organizaciones',
+        activeNav: 'tenants',
+        data: { tenants: paged.data, meta: paged.meta },
       });
     }),
   );
 
   router.get(
-    '/organizaciones/nueva',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      await renderPage(req, res, 'organization-new', 'Nueva organización', 'organizations', {
-        errors: {},
-        values: { organizationName: '', plan: 'free', adminName: '', adminEmail: '' },
+    '/tenants/create',
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      await renderPage(req, res, 'tenants/create.ejs', {
+        title: 'Nueva organización',
+        activeNav: 'create',
+        data: { form: {} },
       });
     }),
   );
 
   router.post(
-    '/organizaciones',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const organizationName = String(req.body?.organizationName ?? '').trim();
-      const planRaw = String(req.body?.plan ?? 'free').trim().toLowerCase() as PlanId;
-      const adminName = String(req.body?.adminName ?? '').trim();
-      const adminEmail = normalizeEmail(String(req.body?.adminEmail ?? ''));
-      const adminPassword = String(req.body?.adminPassword ?? '');
+    '/tenants',
+    verifySameOrigin,
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const orgName = String(req.body?.organization ?? '').trim();
+      const rawPlan = String(req.body?.plan ?? 'free').trim().toLowerCase() as PlanId;
+      const rawStatus = String(req.body?.status ?? 'active').trim().toLowerCase();
+      const adminName = String(req.body?.admin_name ?? '').trim();
+      const adminEmail = normalizeEmail(String(req.body?.admin_email ?? ''));
+      const adminPassword = String(req.body?.admin_password ?? '');
+      const adminPasswordConfirmation = String(req.body?.admin_password_confirmation ?? '');
 
-      const errors: Record<string, string> = {};
-      if (organizationName.length < 2 || organizationName.length > 180) {
-        errors.organizationName = 'El nombre de la organización debe tener entre 2 y 180 caracteres.';
+      const form = {
+        organization: orgName,
+        plan: rawPlan,
+        status: rawStatus,
+        admin_name: adminName,
+        admin_email: adminEmail,
+      };
+
+      let error = '';
+      if (orgName.length < 2 || orgName.length > 180) {
+        error = 'El nombre de la organización debe tener entre 2 y 180 caracteres.';
+      } else if (!VALID_PLANS.has(rawPlan)) {
+        error = 'El plan seleccionado no es válido.';
+      } else if (rawStatus !== 'active' && rawStatus !== 'suspended') {
+        error = 'El estado seleccionado no es válido.';
+      } else if (adminName.length < 2 || adminName.length > 160) {
+        error = 'El nombre del administrador debe tener entre 2 y 160 caracteres.';
+      } else if (!isValidEmail(adminEmail)) {
+        error = 'Ingresa un correo electrónico válido.';
+      } else if (await isEmailTakenPg(adminEmail)) {
+        error = 'Ese correo electrónico ya está registrado.';
+      } else if (adminPassword.length < 12) {
+        error = 'La contraseña debe tener al menos 12 caracteres.';
+      } else if (adminPassword !== adminPasswordConfirmation) {
+        error = 'Las contraseñas no coinciden.';
       }
-      if (!VALID_PLANS.has(planRaw)) errors.plan = 'Selecciona un plan válido.';
-      if (adminName.length < 2 || adminName.length > 160) errors.adminName = 'El nombre del administrador es obligatorio.';
-      if (!isValidEmail(adminEmail)) errors.adminEmail = 'Ingresa un correo electrónico válido.';
-      else if (await isEmailTakenPg(adminEmail)) errors.adminEmail = 'Ese correo ya está registrado.';
-      if (adminPassword.length < 12) errors.adminPassword = 'La contraseña inicial debe tener al menos 12 caracteres.';
 
-      if (Object.keys(errors).length > 0) {
-        await renderPage(
-          req,
-          res,
-          'organization-new',
-          'Nueva organización',
-          'organizations',
-          { errors, values: { organizationName, plan: planRaw, adminName, adminEmail } },
-          422,
-        );
+      if (error) {
+        await renderPage(req, res, 'tenants/create.ejs', {
+          title: 'Nueva organización',
+          activeNav: 'create',
+          data: { form },
+          error,
+          status: 422,
+        });
         return;
       }
 
-      const org = await createOrganizationPg({ name: organizationName, plan: planRaw, icon: 'building' });
+      const status: 'active' | 'suspended' = rawStatus === 'suspended' ? 'suspended' : 'active';
+      const org = await createOrganizationPg({
+        name: orgName,
+        status,
+        plan: rawPlan,
+        icon: 'building',
+      });
+
       const passwordHash = await hashPassword(adminPassword);
-      const adminUser = await createUserPg({
+      await createUserPg({
         organizationId: org.id,
         name: adminName,
         email: adminEmail,
@@ -253,182 +332,193 @@ export function createSuperAdminRouterPg(): express.Router {
         role: 'administrator',
         status: 'active',
       });
+
       await recordAuditPg({
         organizationId: org.id,
-        actorId: req.superAdmin!.id,
-        action: 'superadmin.organization_created',
+        actorId: null,
+        action: 'organization.created',
         resourceType: 'organization',
         resourceId: org.id,
-        changes: { plan: org.plan, adminUserId: adminUser.id },
+        changes: { plan: org.plan, status: org.status },
         ipAddress: req.ip ?? null,
       });
 
       if (req.superAdminSession) {
         await updateSuperAdminFlashPg(
           req.superAdminSession.sessionHash,
-          `Organización “${org.name}” creada con plan ${org.plan.toUpperCase()}.`,
+          `Organización "${org.name}" creada correctamente.`,
         );
       }
-      res.redirect(`/superadmin/organizaciones/${org.id}`);
+      res.redirect(`/superadmin/tenants/${org.id}`);
     }),
   );
 
   router.get(
-    '/organizaciones/:id',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const org = await getOrganizationByIdPg(String(req.params.id));
-      if (!org) {
-        res.redirect('/superadmin/organizaciones');
+    '/tenants/:id',
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const tenant = await getOrganizationByIdPg(String(req.params.id));
+      if (!tenant) {
+        res.status(404).send('Organización no encontrada.');
         return;
       }
-      const members = await listUsersByOrgPg(org.id);
-      await renderPage(req, res, 'organization-detail', org.name, 'organizations', {
-        organization: org,
-        members,
+      await renderPage(req, res, 'tenants/show.ejs', {
+        title: tenant.name,
+        activeNav: 'tenants',
+        data: await loadTenantDetailDataPg(tenant),
       });
     }),
   );
 
   router.post(
-    '/organizaciones/:id/plan',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const org = await getOrganizationByIdPg(String(req.params.id));
-      if (!org) {
-        res.redirect('/superadmin/organizaciones');
+    '/tenants/:id/plan',
+    verifySameOrigin,
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const tenant = await getOrganizationByIdPg(String(req.params.id));
+      if (!tenant) {
+        res.status(404).send('Organización no encontrada.');
         return;
       }
       const nextPlan = String(req.body?.plan ?? '').trim().toLowerCase() as PlanId;
-      if (VALID_PLANS.has(nextPlan) && nextPlan !== org.plan) {
-        const previous = org.plan;
-        await updateOrganizationPg(org.id, { plan: nextPlan });
-        await recordAuditPg({
-          organizationId: org.id,
-          actorId: req.superAdmin!.id,
-          action: 'superadmin.plan_updated',
-          resourceType: 'organization',
-          resourceId: org.id,
-          changes: { from: previous, to: nextPlan },
-          ipAddress: req.ip ?? null,
-        });
+      if (!VALID_PLANS.has(nextPlan)) {
         if (req.superAdminSession) {
-          await updateSuperAdminFlashPg(
-            req.superAdminSession.sessionHash,
-            `Plan de “${org.name}” actualizado a ${nextPlan.toUpperCase()}.`,
-          );
+          await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, 'Plan no válido.');
         }
+        res.redirect(`/superadmin/tenants/${tenant.id}`);
+        return;
       }
-      res.redirect(`/superadmin/organizaciones/${org.id}`);
-    }),
-  );
-
-  router.post(
-    '/organizaciones/:id/suspender',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const org = await getOrganizationByIdPg(String(req.params.id));
-      if (org) {
-        await updateOrganizationPg(org.id, { status: 'suspended' });
-        await revokeAllOrgTokensPg(org.id);
-        await recordAuditPg({
-          organizationId: org.id,
-          actorId: req.superAdmin!.id,
-          action: 'superadmin.organization_suspended',
-          resourceType: 'organization',
-          resourceId: org.id,
-          ipAddress: req.ip ?? null,
-        });
-        if (req.superAdminSession) {
-          await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, `Organización “${org.name}” suspendida.`);
-        }
-      }
-      res.redirect(org ? `/superadmin/organizaciones/${org.id}` : '/superadmin/organizaciones');
-    }),
-  );
-
-  router.post(
-    '/organizaciones/:id/activar',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const org = await getOrganizationByIdPg(String(req.params.id));
-      if (org) {
-        await updateOrganizationPg(org.id, { status: 'active' });
-        await recordAuditPg({
-          organizationId: org.id,
-          actorId: req.superAdmin!.id,
-          action: 'superadmin.organization_activated',
-          resourceType: 'organization',
-          resourceId: org.id,
-          ipAddress: req.ip ?? null,
-        });
-        if (req.superAdminSession) {
-          await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, `Organización “${org.name}” activada.`);
-        }
-      }
-      res.redirect(org ? `/superadmin/organizaciones/${org.id}` : '/superadmin/organizaciones');
-    }),
-  );
-
-  router.get(
-    '/usuarios',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const search = String(req.query.search ?? '').trim();
-      const status = String(req.query.status ?? '').trim();
-      const lower = search.toLowerCase();
-      const [allUsers, orgs] = await Promise.all([listAllUsersPg(), listOrganizationsPg()]);
-      const orgMap = new Map(orgs.map((o) => [o.id, o]));
-
-      const list = allUsers
-        .filter((u) => {
-          if (status && u.status !== status) return false;
-          const orgName = orgMap.get(u.organizationId)?.name ?? '';
-          if (lower && !u.name.toLowerCase().includes(lower) && !u.email.toLowerCase().includes(lower) && !orgName.toLowerCase().includes(lower)) {
-            return false;
-          }
-          return true;
-        })
-        .map((u) => ({ ...u, organizationName: orgMap.get(u.organizationId)?.name ?? 'Sin organización' }));
-
-      const paged = paginate(list, req.query.page, 20);
-      await renderPage(req, res, 'users', 'Usuarios', 'users', {
-        users: paged.data,
-        meta: paged.meta,
-        filters: { search, status },
+      const previous = tenant.plan;
+      await updateOrganizationPg(tenant.id, { plan: nextPlan });
+      await recordAuditPg({
+        organizationId: tenant.id,
+        actorId: null,
+        action: 'organization.plan_updated',
+        resourceType: 'organization',
+        resourceId: tenant.id,
+        changes: { from: previous, to: nextPlan },
+        ipAddress: req.ip ?? null,
       });
-    }),
-  );
-
-  router.post(
-    '/usuarios/:id/suspender',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const user = await getUserByIdPg(String(req.params.id));
-      if (user) {
-        await updateUserPg(user.id, { status: 'suspended' });
-        if (req.superAdminSession) {
-          await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, `Usuario ${user.email} suspendido.`);
-        }
+      if (req.superAdminSession) {
+        await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, `Plan actualizado a ${nextPlan}.`);
       }
-      res.redirect('/superadmin/usuarios');
+      res.redirect(`/superadmin/tenants/${tenant.id}`);
     }),
   );
 
   router.post(
-    '/usuarios/:id/reactivar',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      const user = await getUserByIdPg(String(req.params.id));
-      if (user) {
-        await updateUserPg(user.id, { status: 'active' });
-        if (req.superAdminSession) {
-          await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, `Usuario ${user.email} reactivado.`);
-        }
+    '/tenants/:id/suspend',
+    verifySameOrigin,
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const tenant = await getOrganizationByIdPg(String(req.params.id));
+      if (!tenant) {
+        res.status(404).send('Organización no encontrada.');
+        return;
       }
-      res.redirect('/superadmin/usuarios');
+      await updateOrganizationPg(tenant.id, { status: 'suspended' });
+      await revokeAllOrgTokensPg(tenant.id);
+      await recordAuditPg({
+        organizationId: tenant.id,
+        actorId: null,
+        action: 'organization.suspended',
+        resourceType: 'organization',
+        resourceId: tenant.id,
+        ipAddress: req.ip ?? null,
+      });
+      if (req.superAdminSession) {
+        await updateSuperAdminFlashPg(
+          req.superAdminSession.sessionHash,
+          'Organización suspendida y sesiones revocadas.',
+        );
+      }
+      res.redirect(`/superadmin/tenants/${tenant.id}`);
     }),
   );
 
   router.post(
-    '/salir',
-    asyncHandler(async (req: SuperAdminRequest, res) => {
-      await revokeSuperAdminSessionPg(req.cookies?.[SUPERADMIN_COOKIE] as string | undefined);
-      clearSuperAdminCookie(req, res);
-      res.redirect('/');
+    '/tenants/:id/activate',
+    verifySameOrigin,
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const tenant = await getOrganizationByIdPg(String(req.params.id));
+      if (!tenant) {
+        res.status(404).send('Organización no encontrada.');
+        return;
+      }
+      await updateOrganizationPg(tenant.id, { status: 'active' });
+      await recordAuditPg({
+        organizationId: tenant.id,
+        actorId: null,
+        action: 'organization.activated',
+        resourceType: 'organization',
+        resourceId: tenant.id,
+        ipAddress: req.ip ?? null,
+      });
+      if (req.superAdminSession) {
+        await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, 'Organización reactivada.');
+      }
+      res.redirect(`/superadmin/tenants/${tenant.id}`);
+    }),
+  );
+
+  router.post(
+    '/tenants/:id/admins',
+    verifySameOrigin,
+    asyncHandler(async (req: SuperAdminRequest, res: Response) => {
+      const tenant = await getOrganizationByIdPg(String(req.params.id));
+      if (!tenant) {
+        res.status(404).send('Organización no encontrada.');
+        return;
+      }
+      const name = String(req.body?.name ?? '').trim();
+      const email = normalizeEmail(String(req.body?.email ?? ''));
+      const password = String(req.body?.password ?? '');
+      const confirmation = String(req.body?.password_confirmation ?? '');
+
+      let error = '';
+      if (name.length < 2 || name.length > 160) {
+        error = 'El nombre debe tener entre 2 y 160 caracteres.';
+      } else if (!isValidEmail(email)) {
+        error = 'Ingresa un correo electrónico válido.';
+      } else if (await isEmailTakenPg(email)) {
+        error = 'Ese correo ya está registrado.';
+      } else if (password.length < 12) {
+        error = 'La contraseña debe tener al menos 12 caracteres.';
+      } else if (password !== confirmation) {
+        error = 'Las contraseñas no coinciden.';
+      }
+
+      if (error) {
+        await renderPage(req, res, 'tenants/show.ejs', {
+          title: tenant.name,
+          activeNav: 'tenants',
+          data: await loadTenantDetailDataPg(tenant),
+          error,
+          status: 422,
+        });
+        return;
+      }
+
+      const user = await createUserPg({
+        organizationId: tenant.id,
+        name,
+        email,
+        passwordHash: await hashPassword(password),
+        role: 'administrator',
+        status: 'active',
+      });
+
+      await recordAuditPg({
+        organizationId: tenant.id,
+        actorId: null,
+        action: 'user.created',
+        resourceType: 'user',
+        resourceId: user.id,
+        changes: { role: 'administrator' },
+        ipAddress: req.ip ?? null,
+      });
+
+      if (req.superAdminSession) {
+        await updateSuperAdminFlashPg(req.superAdminSession.sessionHash, `Administrador ${user.email} agregado.`);
+      }
+      res.redirect(`/superadmin/tenants/${tenant.id}`);
     }),
   );
 

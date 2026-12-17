@@ -149,7 +149,7 @@ export function createAuthServiceApp(): express.Express {
         platform: true,
         redirect: '/superadmin',
         accountType: 'superadmin',
-        home: '/superadmin/organizaciones',
+        home: '/superadmin',
         user: { id: superAdmin.id, name: superAdmin.name, email: superAdmin.email },
       });
       return;
