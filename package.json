@@ -7,12 +7,12 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "dev": "tsx server.ts",
-    "start": "tsx server.ts",
-    "start:gateway": "tsx services/gateway/index.ts",
-    "start:auth": "tsx services/auth-service/index.ts",
-    "start:documents": "tsx services/documents-service/index.ts",
-    "start:ai": "tsx services/ai-service/index.ts",
+    "dev": "tsx --no-cache server.ts",
+    "start": "tsx --no-cache server.ts",
+    "start:gateway": "tsx --no-cache services/gateway/index.ts",
+    "start:auth": "tsx --no-cache services/auth-service/index.ts",
+    "start:documents": "tsx --no-cache services/documents-service/index.ts",
+    "start:ai": "tsx --no-cache services/ai-service/index.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist",

@@ -23,12 +23,26 @@ function startLoopbackService(name: string, app: ReturnType<typeof createAuthSer
   });
 }
 
+function parseValidServiceUrl(raw: string | undefined): string {
+  const trimmed = String(raw ?? '').trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString().replace(/\/+$/, '');
+    }
+  } catch {
+    // Ignore non-URL placeholder values and boot local loopback microservice instead.
+  }
+  return '';
+}
+
 async function startPlatform(): Promise<void> {
   const internalServers: Server[] = [];
 
-  let authServiceUrl = String(process.env.AUTH_SERVICE_URL ?? '').trim();
-  let documentsServiceUrl = String(process.env.DOCUMENTS_SERVICE_URL ?? '').trim();
-  let aiServiceUrl = String(process.env.AI_SERVICE_URL ?? '').trim();
+  let authServiceUrl = parseValidServiceUrl(process.env.AUTH_SERVICE_URL);
+  let documentsServiceUrl = parseValidServiceUrl(process.env.DOCUMENTS_SERVICE_URL);
+  let aiServiceUrl = parseValidServiceUrl(process.env.AI_SERVICE_URL);
 
   // In single-container preview/dev mode, boot each independent microservice on its own loopback HTTP server.
   // In Cloud Run / Kubernetes / Docker Compose, set AUTH_SERVICE_URL, DOCUMENTS_SERVICE_URL, AI_SERVICE_URL.

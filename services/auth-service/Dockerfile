@@ -7,7 +7,7 @@ RUN npm install --omit=dev && npm install tsx
 COPY firebase-applet-config.json tsconfig.json ./
 COPY src/db ./src/db
 COPY src/lib/firebase-admin.ts ./src/lib/firebase-admin.ts
-COPY server/types.ts server/store.ts ./server/
+COPY server/types.ts server/store.ts server/documents.ts ./server/
 COPY views ./views
 COPY services/shared ./services/shared
 COPY services/auth-service ./services/auth-service
