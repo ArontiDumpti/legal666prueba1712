@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="es" class="is-landing" data-api-base="/api/v1" data-api-mode="api" data-initial-view="dashboard" data-initial-settings-section="profile">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8fafd">
+    <title>LegalCloud AI | Gestión documental</title>
+    <meta name="description" content="Plataforma de gestión documental jurídica con expedientes, control de versiones, extracción de texto y asistente de IA fundamentado en documentos.">
+    <meta property="og:title" content="LegalCloud AI">
+    <meta property="og:description" content="Plataforma de gestión documental jurídica con expedientes, control de versiones, extracción de texto y asistente de IA fundamentado en documentos.">
+    <meta property="og:type" content="website">
+    <meta name="twitter:card" content="summary_large_image">
+    <script>
+        (function () {
+            try {
+                var theme = localStorage.getItem('legalcloud.appearance') || 'system';
+                var palette = localStorage.getItem('legalcloud.palette.v2') || 'workspace';
+                document.documentElement.dataset.theme = theme;
+                document.documentElement.dataset.palette = palette;
+            } catch (e) {}
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/src/css/app.css">
+    <script type="module" src="/src/js/app.js"></script>
+</head>
+<body>
+<div class="landing-gate" data-landing>
+    <header class="landing-nav">
+        <div class="landing-nav-bar">
+            <a class="brand landing-brand" href="#inicio" aria-label="LegalCloud AI, inicio"><span class="brand-mark">LC</span><span class="brand-name">LegalCloud<span>AI</span></span></a>
+            <nav class="landing-menu" aria-label="Portada">
+                <a href="#inicio">Inicio</a>
+                <a href="#caracteristicas">Características</a>
+                <a href="#beneficios">Beneficios</a>
+                <a href="#planes">Planes</a>
+            </nav>
+            <div class="landing-nav-actions">
+                <button class="landing-login" type="button" data-open-login>Iniciar sesión</button>
+                <button class="landing-signup" type="button" data-open-register>Crear cuenta</button>
+            </div>
+        </div>
+    </header>
+    <section class="landing-hero" id="inicio" aria-labelledby="landing-title">
+        <div class="landing-hero-copy">
+            <p class="landing-kicker">Espacio documental jurídico</p>
+            <h1 id="landing-title">El expediente, el archivo y la consulta en un solo espacio.</h1>
+            <p class="landing-hero-lead">Cada caso reúne sus documentos, su estado y su responsable. La búsqueda localiza el fragmento exacto y el asistente responde citando la página original.</p>
+            <div class="landing-cta">
+                <button class="landing-btn landing-btn-solid" type="button" data-open-register>Crear cuenta gratis</button>
+                <button class="landing-btn landing-btn-ghost" type="button" data-open-login>Iniciar sesión</button>
+            </div>
+        </div>
+        <figure class="landing-hero-visual">
+            <div class="hero-app">
+                <aside class="hero-side">
+                    <p>Expedientes</p>
+                    <div class="hero-case is-on"><strong>181-2026</strong><small>Civil · Arrendamiento</small></div>
+                    <div class="hero-case"><strong>044-2026</strong><small>Laboral</small></div>
+                    <div class="hero-case"><strong>312-2025</strong><small>Familiar</small></div>
+                </aside>
+                <div class="hero-main">
+                    <header><span>contrato-arrendamiento.pdf</span><em>Indexado</em></header>
+                    <h2>Cláusula 4</h2>
+                    <p class="hero-excerpt">El plazo para contestar es de quince días hábiles contados desde la notificación.</p>
+                    <p class="hero-cite">Fuente · página 2</p>
+                </div>
+            </div>
+        </figure>
+    </section>
+    <section class="landing-block" id="caracteristicas" aria-labelledby="caracteristicas-title">
+        <div class="landing-block-head">
+            <p class="landing-kicker">Características</p>
+            <h2 id="caracteristicas-title">Todo lo que necesita tu equipo legal</h2>
+            <p>Del archivo del expediente a la consulta inteligente, sin salir de tu organización.</p>
+        </div>
+        <div class="feature-grid">
+            <article class="feature-card">
+                <span class="landing-feature-icon"><i data-icon="folder"></i></span>
+                <div>
+                    <h3>Gestión documental</h3>
+                    <p>Expedientes, categorías y versiones quedan en el mismo lugar, con su estado y responsable.</p>
+                </div>
+            </article>
+            <article class="feature-card">
+                <span class="landing-feature-icon"><i data-icon="search"></i></span>
+                <div>
+                    <h3>Búsqueda inteligente</h3>
+                    <p>Localiza un documento, cláusula o fecha exacta sin recorrer carpeta por carpeta.</p>
+                </div>
+            </article>
+            <article class="feature-card">
+                <span class="landing-feature-icon"><i data-icon="shield"></i></span>
+                <div>
+                    <h3>Control de acceso</h3>
+                    <p>Cada persona accede solo a lo que corresponde a su rol, con registro de auditoría.</p>
+                </div>
+            </article>
+            <article class="feature-card">
+                <span class="landing-feature-icon"><i data-icon="bell"></i></span>
+                <div>
+                    <h3>Notificaciones</h3>
+                    <p>Avisos claros cuando un archivo se procesa, cambia de versión o queda listo para consultar.</p>
+                </div>
+            </article>
+        </div>
+    </section>
+    <section class="landing-block landing-block-band" id="beneficios" aria-labelledby="beneficios-title">
+        <div class="landing-block-head">
+            <p class="landing-kicker">Beneficios</p>
+            <h2 id="beneficios-title">Menos búsqueda dispersa, más control</h2>
+            <p>Tu equipo trabaja sobre los mismos expedientes desde una sola fuente confiable.</p>
+        </div>
+        <ol class="benefit-grid">
+            <li>
+                <span>01</span>
+                <h3>El expediente reunido</h3>
+                <p>Documentos, versiones y estado viven juntos. No hay que reconstruir el caso desde el correo.</p>
+            </li>
+            <li>
+                <span>02</span>
+                <h3>Consulta con contexto</h3>
+                <p>La búsqueda y el asistente se apoyan únicamente en lo que ya está autorizado en tu organización.</p>
+            </li>
+            <li>
+                <span>03</span>
+                <h3>Orden para el equipo</h3>
+                <p>Roles, trazabilidad y un espacio compartido sin mezclar responsabilidades.</p>
+            </li>
+        </ol>
+    </section>
+    <section class="landing-block" id="planes" aria-labelledby="planes-title">
+        <div class="landing-block-head">
+            <p class="landing-kicker">Planes</p>
+            <h2 id="planes-title">Elige el plan para tu espacio</h2>
+            <p>Empieza en Free y escala a Pro o Enterprise cuando tu institución lo necesite.</p>
+        </div>
+        <div class="landing-plan-grid">
+            <article class="plan-card">
+                <span class="plan-badge">Free</span>
+                <p class="plan-price"><em>$0</em> <span>/ mes</span></p>
+                <ul class="plan-list">
+                    <li><i data-icon="check"></i>Resumen y expedientes</li>
+                    <li><i data-icon="check"></i>Biblioteca de documentos</li>
+                    <li><i data-icon="check"></i>Un espacio de trabajo</li>
+                    <li><i data-icon="check"></i>Hasta 3 cuentas</li>
+                    <li><i data-icon="check"></i>Hasta 1 GB de almacenamiento</li>
+                    <li><i data-icon="check"></i>Soporte por correo</li>
+                </ul>
+                <button class="landing-btn landing-btn-ghost" type="button" data-open-register>Crear cuenta</button>
+            </article>
+            <article class="plan-card is-pro">
+                <span class="plan-badge">Pro · Recomendado</span>
+                <p class="plan-price"><em>$50</em> <span>/ mes</span></p>
+                <ul class="plan-list">
+                    <li><i data-icon="check"></i>Todo lo de Free</li>
+                    <li><i data-icon="check"></i>OCR y procesamiento automático</li>
+                    <li><i data-icon="check"></i>Búsqueda y asistente IA</li>
+                    <li><i data-icon="check"></i>Usuarios, roles y auditoría</li>
+                    <li><i data-icon="check"></i>Hasta 10 cuentas de equipo</li>
+                    <li><i data-icon="check"></i>Almacenamiento hasta 100 GB</li>
+                </ul>
+                <button class="landing-btn landing-btn-solid" type="button" data-open-login>Iniciar sesión</button>
+            </article>
+            <article class="plan-card is-enterprise">
+                <span class="plan-badge">Enterprise</span>
+                <p class="plan-price"><em>$350</em> <span>/ mes</span></p>
+                <ul class="plan-list">
+                    <li><i data-icon="check"></i>Todo lo de Pro</li>
+                    <li><i data-icon="check"></i>Cuentas de equipo ilimitadas</li>
+                    <li><i data-icon="check"></i>Almacenamiento ilimitado</li>
+                    <li><i data-icon="check"></i>Personalización según la región</li>
+                    <li><i data-icon="check"></i>Múltiples espacios institucionales</li>
+                    <li><i data-icon="check"></i>Soporte y onboarding prioritario</li>
+                </ul>
+                <button class="landing-btn landing-btn-ghost" type="button" data-open-login>Iniciar sesión</button>
+            </article>
+        </div>
+    </section>
+    <section class="landing-story" id="recorrido" data-landing-story aria-labelledby="recorrido-title">
+        <div class="landing-story-pin">
+            <div class="landing-story-copy">
+                <p class="landing-kicker">Cómo funciona</p>
+                <h2 id="recorrido-title" data-story-title>Abres el PDF del expediente</h2>
+                <p data-story-text>El archivo se ve en el visor, con la página y el fragmento que vas a consultar.</p>
+                <ol class="landing-story-steps">
+                    <li class="is-active" data-story-step="0"><strong>1</strong><span>Vista del PDF</span></li>
+                    <li data-story-step="1"><strong>2</strong><span>Pregunta al asistente</span></li>
+                    <li data-story-step="2"><strong>3</strong><span>Respuesta con cita</span></li>
+                </ol>
+            </div>
+            <div class="landing-story-stage" aria-live="polite">
+                <article class="story-frame is-active" data-story-frame="0">
+                    <header class="story-appbar"><span>contrato-arrendamiento.pdf</span><em>Pág. 2</em></header>
+                    <div class="story-sheet">
+                        <p class="story-kicker">Cláusula 4 · Plazos</p>
+                        <h3>Contrato de arrendamiento</h3>
+                        <p>El arrendatario deberá comunicar cualquier observación por escrito.</p>
+                        <p class="story-highlight">El plazo para contestar es de quince días hábiles contados desde la notificación.</p>
+                        <p>Vencido ese término, se tendrá por aceptado lo comunicado.</p>
+                    </div>
+                </article>
+                <article class="story-frame" data-story-frame="1">
+                    <header class="story-appbar"><span>Asistente · contrato-arrendamiento.pdf</span></header>
+                    <div class="story-split">
+                        <div class="story-sheet is-compact">
+                            <p class="story-highlight">…quince días hábiles contados desde la notificación.</p>
+                            <small>Página 2 · cláusula 4</small>
+                        </div>
+                        <div class="story-chat">
+                            <p class="story-bubble is-user">¿Cuál es el plazo para contestar?</p>
+                            <p class="story-bubble is-pending">Buscando en el PDF…</p>
+                        </div>
+                    </div>
+                </article>
+                <article class="story-frame" data-story-frame="2">
+                    <header class="story-appbar"><span>Asistente · contrato-arrendamiento.pdf</span></header>
+                    <div class="story-split">
+                        <div class="story-sheet is-compact">
+                            <p class="story-highlight">El plazo para contestar es de quince días hábiles.</p>
+                            <small>Página 2 · cláusula 4</small>
+                        </div>
+                        <div class="story-chat">
+                            <p class="story-bubble is-user">¿Cuál es el plazo para contestar?</p>
+                            <p class="story-bubble is-ai">Son quince días hábiles desde la notificación, según la cláusula 4.</p>
+                            <p class="story-cite"><i data-icon="file"></i> contrato-arrendamiento.pdf · pág. 2</p>
+                        </div>
+                    </div>
+                </article>
+            </div>
+        </div>
+    </section>
+    <section class="landing-join" aria-labelledby="join-title">
+        <h2 id="join-title">Ordena tus expedientes y documentos en minutos</h2>
+        <form class="landing-join-form" data-join-form>
+            <input name="email" type="email" inputmode="email" autocomplete="email" placeholder="Correo electrónico de trabajo" aria-label="Correo electrónico" required>
+            <button type="submit">Comenzar gratis</button>
+        </form>
+    </section>
+    <footer class="landing-footer" id="contacto">
+        <div class="landing-footer-bar">
+            <a class="brand landing-brand" href="#inicio" aria-label="LegalCloud AI, inicio"><span class="brand-mark">LC</span><span class="brand-name">LegalCloud<span>AI</span></span></a>
+            <p>Expedientes, documentos y consultas para equipos legales.</p>
+            <small>© 2026 LegalCloud AI</small>
+        </div>
+    </footer>
+</div>
+<div class="auth-gate" data-auth-gate hidden>
+    <form class="auth-card" data-login-form>
+        <div class="auth-card-brand"><span class="brand-mark">LC</span><span class="brand-name">LegalCloud</span></div>
+        <h1>Iniciar sesión</h1>
+        <p>Usa la cuenta de tu organización para acceder a expedientes y documentos.</p>
+        <label>Correo electrónico<input name="email" type="email" autocomplete="username" placeholder="nombre@organizacion.com" required></label>
+        <label>Contraseña<input name="password" type="password" autocomplete="current-password" placeholder="Tu contraseña" required minlength="12"></label>
+        <p class="auth-error" data-login-error hidden></p>
+        <button class="button button-primary" type="submit">Iniciar sesión</button>
+        <div class="auth-divider">o</div>
+        <button class="button button-google" type="button" data-google-login><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.65z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.93H1.29v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.31A7.18 7.18 0 0 1 4.92 12c0-.8.14-1.58.38-2.31V6.59H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.41l4.01-3.1z"/><path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.29 6.59l4.01 3.1c.94-2.83 3.58-4.92 6.7-4.92z"/></svg><span>Continuar con Google</span></button>
+        <div class="auth-footer-links">
+            <button class="auth-text-link is-muted" type="button" data-back-landing>Volver</button>
+            <button class="auth-text-link" type="button" data-open-register>Crear cuenta gratis</button>
+        </div>
+    </form>
+    <form class="auth-card" data-register-form hidden>
+        <div class="auth-card-brand"><span class="brand-mark">LC</span><span class="brand-name">LegalCloud</span></div>
+        <h1>Crea tu espacio</h1>
+        <p>Comienza con el plan Free para tu estudio u organización.</p>
+        <label>Nombre del espacio<input name="organization" type="text" autocomplete="organization" placeholder="Ej. Estudio Jurídico Andino" required minlength="2" maxlength="180"></label>
+        <label>Tu nombre<input name="name" type="text" autocomplete="name" placeholder="Nombre y apellido" required minlength="2" maxlength="160"></label>
+        <label>Correo electrónico<input name="email" type="email" autocomplete="email" placeholder="nombre@organizacion.com" required></label>
+        <label>Contraseña<input name="password" type="password" autocomplete="new-password" placeholder="Mínimo 12 caracteres" required minlength="12"></label>
+        <label>Confirmar contraseña<input name="password_confirmation" type="password" autocomplete="new-password" placeholder="Repite tu contraseña" required minlength="12"></label>
+        <p class="auth-error" data-register-error hidden></p>
+        <button class="button button-primary" type="submit">Crear cuenta</button>
+        <div class="auth-divider">o</div>
+        <button class="button button-google" type="button" data-google-login><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.45a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.65z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.93H1.29v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.31A7.18 7.18 0 0 1 4.92 12c0-.8.14-1.58.38-2.31V6.59H1.29A12 12 0 0 0 0 12c0 1.94.46 3.77 1.29 5.41l4.01-3.1z"/><path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.59 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0A12 12 0 0 0 1.29 6.59l4.01 3.1c.94-2.83 3.58-4.92 6.7-4.92z"/></svg><span>Continuar con Google</span></button>
+        <div class="auth-footer-links">
+            <button class="auth-text-link is-muted" type="button" data-back-landing>Volver</button>
+            <button class="auth-text-link" type="button" data-open-login>Ya tengo cuenta</button>
+        </div>
+    </form>
+</div>
+<div class="app-shell" hidden>
+    <div class="mobile-scrim" data-scrim></div>
+    <aside class="sidebar" id="sidebar">
+        <a class="brand" href="/" aria-label="LegalCloud AI, inicio"><span class="brand-mark">LC</span><span class="brand-name">LegalCloud<span>AI</span></span></a>
+        <button class="sidebar-fab" type="button" data-action="new-case" data-sidebar-fab><i data-icon="plus"></i><span>Nuevo expediente</span></button>
+        <nav class="side-nav" aria-label="Navegación principal">
+            <p class="nav-label">Espacio de trabajo</p>
+            <button class="nav-link is-active" data-nav="dashboard"><i data-icon="grid"></i><span>Resumen</span></button>
+            <button class="nav-link" data-nav="cases"><i data-icon="folder"></i><span>Expedientes</span><span class="nav-count" data-case-count>0</span></button>
+            <button class="nav-link" data-nav="documents"><i data-icon="file"></i><span>Documentos</span></button>
+            <button class="nav-link" data-nav="ocr"><i data-icon="scan"></i><span>Procesamiento</span></button>
+            <button class="nav-link" data-nav="search"><i data-icon="search"></i><span>Búsqueda inteligente</span></button>
+            <button class="nav-link" data-nav="assistant"><i data-icon="sparkles"></i><span>Asistente IA</span></button>
+            <button class="nav-link" data-nav="notifications"><i data-icon="bell"></i><span>Notificaciones</span></button>
+            <p class="nav-label nav-label-spaced">Administración</p>
+            <button class="nav-link" data-nav="users"><i data-icon="users"></i><span>Usuarios y roles</span></button>
+            <button class="nav-link" data-nav="categories"><i data-icon="folder"></i><span>Categorías</span></button>
+            <button class="nav-link" data-nav="audit"><i data-icon="activity"></i><span>Auditoría</span></button>
+        </nav>
+        <div class="sidebar-bottom">
+            <div class="tenant-block" aria-label="Institución y sesión">
+                <div class="workspace-switcher" title="Institución contratante y su espacio de trabajo">
+                    <span class="workspace-mark" data-workspace-mark aria-hidden="true"><i data-icon="building" data-workspace-icon></i></span>
+                    <span class="workspace-copy">
+                        <strong data-workspace-name>Tu institución</strong>
+                        <small data-workspace-meta>Espacio de trabajo</small>
+                    </span>
+                    <span class="workspace-plan" data-workspace-plan>Free</span>
+                </div>
+                <div class="tenant-divider" aria-hidden="true"></div>
+                <button class="profile-button" type="button" data-nav="settings" title="Configuración de cuenta">
+                    <span class="profile-avatar" data-profile-avatar aria-hidden="true">LC</span>
+                    <span class="profile-copy">
+                        <strong data-profile-name>Usuario</strong>
+                        <small data-profile-role>Rol en la institución</small>
+                    </span>
+                    <span class="profile-caret" aria-hidden="true"><i data-icon="chevron-down"></i></span>
+                </button>
+            </div>
+            <button class="nav-link logout-link" type="button" data-logout><i data-icon="close"></i><span>Cerrar sesión</span></button>
+        </div>
+    </aside>
+    <main class="main-area">
+        <header class="topbar">
+            <button class="icon-button menu-toggle" type="button" aria-label="Abrir menú" data-menu-toggle><i data-icon="menu"></i></button>
+            <div class="breadcrumbs"><span data-org-label>Tu institución</span><i data-icon="chevron-right"></i><strong data-breadcrumb>Resumen</strong></div>
+            <form class="topbar-search" data-topbar-search role="search">
+                <i data-icon="search"></i>
+                <input name="query" type="search" placeholder="Buscar expedientes, documentos o cláusulas…" aria-label="Buscar en tu espacio">
+                <kbd aria-hidden="true">/</kbd>
+            </form>
+            <div class="topbar-actions">
+                <span class="today-label" data-today>Hoy</span>
+                <span class="topbar-divider"></span>
+                <button class="icon-button notification-button" type="button" aria-label="Notificaciones" title="Notificaciones" data-notifications><i data-icon="bell"></i><span class="notification-dot"></span></button>
+                <button class="topbar-avatar" type="button" data-nav="settings" data-topbar-avatar aria-label="Configuración de cuenta" title="Configuración de cuenta">LC</button>
+            </div>
+            <div class="notification-popover" data-notification-popover hidden>
+                <div class="popover-heading">
+                    <div class="popover-title"><strong>Notificaciones</strong><span data-notification-count>0</span></div>
+                    <div class="popover-actions">
+                        <button class="button button-quiet popover-action" type="button" data-notifications-read-all>Marcar todas</button>
+                        <button class="button button-quiet popover-action" type="button" data-nav="notifications">Ver todas</button>
+                    </div>
+                </div>
+                <div class="notification-list" data-notification-list><div class="empty-state">No hay notificaciones.</div></div>
+            </div>
+        </header>
+        <section class="page-content" id="page-content" aria-live="polite"></section>
+    </main>
+</div>
+<dialog class="modal" id="case-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Nuevo registro</div><h2>Crear expediente</h2><p class="modal-description">Añade un expediente al espacio documental de tu organización.</p>
+    <form class="form-stack" data-case-form>
+        <label>Referencia<input name="reference" placeholder="EXP-2026-025" required maxlength="80"></label>
+        <label>Nombre del expediente<input name="title" placeholder="Ej. Revisión normativa de contratación" required maxlength="200"></label>
+        <label>Categoría (Rama del Derecho)<select name="matter" data-case-form-matter required><option value="" selected disabled>Elige una rama del derecho</option><option value="constitucional">Derecho Constitucional</option><option value="administrativo">Derecho Administrativo</option><option value="penal">Derecho Penal</option><option value="procesal">Derecho Procesal</option><option value="tributario">Derecho Tributario</option><option value="internacional_publico">Derecho Internacional Público</option><option value="municipal_regional">Derecho Municipal y Regional</option><option value="civil">Derecho Civil</option><option value="comercial_mercantil">Derecho Comercial / Mercantil</option><option value="societario_corporativo">Derecho Societario y Corporativo</option><option value="concursal">Derecho Concursal</option><option value="bancario_financiero_seguros">Derecho Bancario, Financiero y Seguros</option><option value="internacional_privado">Derecho Internacional Privado</option><option value="laboral">Derecho Laboral</option><option value="seguridad_social">Derecho de la Seguridad Social</option><option value="ambiental_recursos">Derecho Ambiental y Recursos Naturales</option><option value="consumidor_competencia">Derecho del Consumidor y Competencia</option><option value="agrario_comunidades">Derecho Agrario y de Comunidades</option><option value="digital_proteccion_datos">Derecho Digital y Protección de Datos</option><option value="compliance_prevencion">Compliance y Prevención</option><option value="marc">Resolución Alternativa de Conflictos (MARC)</option><option value="inmobiliario_construccion">Derecho Inmobiliario y Construcción</option></select></label>
+        <label>Subcategoría (Materia / Caso habitual)<select name="subMatter" data-case-form-submatter disabled><option value="">Primero elige una categoría</option></select><small class="form-hint" data-case-form-submatter-hint hidden></small></label>
+        <label>Descripción<textarea name="description" rows="3" placeholder="Contexto o notas iniciales"></textarea></label>
+        <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-primary" type="submit">Crear expediente <i data-icon="arrow-right"></i></button></div>
+    </form>
+</dialog>
+<dialog class="modal" id="delete-case-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Confirmación</div>
+    <h2>Borrar expediente</h2>
+    <p class="modal-description">Vas a borrar <strong data-delete-case-name></strong>. Sus documentos dejarán de verse. Para continuar, escribe esta frase tal cual:</p>
+    <p class="confirm-phrase">Quiero borrar este expediente</p>
+    <form class="form-stack" data-delete-case-form>
+        <label>Confirmación<input name="confirm" type="text" autocomplete="off" spellcheck="false" placeholder="Escribe la frase" data-delete-case-phrase></label>
+        <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-danger" type="submit" data-delete-case-submit disabled>Borrar expediente</button></div>
+    </form>
+</dialog>
+<dialog class="modal" id="upload-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Biblioteca documental</div><h2>Cargar documento</h2><p class="modal-description">El PDF quedará vinculado a un expediente. El texto se extrae al cargarlo y queda listo para consultar.</p>
+    <form class="form-stack" data-upload-form>
+        <label class="drop-zone"><i data-icon="upload"></i><strong>Selecciona un PDF</strong><small>PDF con texto · máximo 25 MB. El sistema extrae el texto y lo deja listo para consultar.</small><input type="file" name="file" accept=".pdf,application/pdf" required></label>
+        <label>Expediente<select name="caseId" required data-case-select></select></label>
+        <label>Título<input name="title" placeholder="Nombre del documento" required maxlength="200"></label>
+        <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-primary" type="submit">Cargar documento <i data-icon="arrow-up"></i></button></div>
+    </form>
+</dialog>
+<dialog class="modal" id="document-edit-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Biblioteca documental</div><h2>Editar documento</h2><p class="modal-description" data-document-label></p>
+    <form class="form-stack" data-document-edit-form>
+        <input type="hidden" name="documentId">
+        <label>Título<input name="title" required maxlength="200"></label>
+        <label>Descripción<textarea name="description" rows="3" maxlength="2000" placeholder="Notas o contexto del documento"></textarea></label>
+        <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-primary" type="submit">Guardar cambios</button></div>
+    </form>
+</dialog>
+<dialog class="modal" id="document-version-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Biblioteca documental</div><h2>Nueva versión</h2><p class="modal-description">El archivo sustituye la versión actual de <strong data-document-label></strong> y vuelve a extraerse.</p>
+    <form class="form-stack" data-document-version-form>
+        <input type="hidden" name="documentId">
+        <label class="drop-zone"><i data-icon="upload"></i><strong>Selecciona un PDF</strong><small>PDF con texto · máximo 25 MB. Se extrae de nuevo el texto de esta versión.</small><input type="file" name="file" accept=".pdf,application/pdf" required></label>
+        <label>Nota del cambio<input name="changeNote" maxlength="1000" placeholder="Qué cambió en esta versión"></label>
+        <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-primary" type="submit">Cargar versión</button></div>
+    </form>
+</dialog>
+<dialog class="modal modal-wide" id="document-text-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Texto extraído</div><h2>Texto del documento</h2><p class="modal-description" data-document-label></p>
+    <pre class="extracted-text" data-extracted-text></pre>
+</dialog>
+<dialog class="modal modal-pdf" id="document-pdf-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Archivo original</div><h2>Vista PDF</h2><p class="modal-description" data-document-label></p>
+    <div class="pdf-viewer" data-pdf-viewer>
+        <div class="pdf-viewer-bar" data-pdf-toolbar hidden>
+            <div class="pdf-viewer-group" data-pdf-nav>
+                <button class="button button-quiet pdf-tool-btn" type="button" data-pdf-prev aria-label="Página anterior">Anterior</button>
+                <label class="pdf-page-label">
+                    <span>Pág.</span>
+                    <input class="pdf-page-input" type="number" min="1" value="1" inputmode="numeric" aria-label="Número de página" data-pdf-page-input>
+                    <span data-pdf-page-total>/ 1</span>
+                </label>
+                <button class="button button-quiet pdf-tool-btn" type="button" data-pdf-next aria-label="Página siguiente">Siguiente</button>
+            </div>
+            <div class="pdf-viewer-group">
+                <button class="button button-quiet pdf-tool-btn" type="button" data-pdf-zoom-out aria-label="Alejar">−</button>
+                <span class="pdf-zoom-label" data-pdf-zoom-label>100%</span>
+                <button class="button button-quiet pdf-tool-btn" type="button" data-pdf-zoom-in aria-label="Acercar">+</button>
+                <button class="button button-quiet pdf-tool-btn" type="button" data-pdf-fit>Ajustar</button>
+                <button class="button button-quiet pdf-tool-btn" type="button" data-pdf-download>Descargar</button>
+            </div>
+        </div>
+        <p class="pdf-viewer-status" data-pdf-status>Cargando PDF…</p>
+        <div class="pdf-viewer-stage" data-pdf-stage hidden>
+            <canvas class="pdf-viewer-canvas" data-pdf-canvas hidden></canvas>
+            <iframe class="pdf-viewer-frame" title="Vista previa del PDF" data-pdf-frame hidden></iframe>
+            <img class="pdf-viewer-image" alt="Vista previa del documento" data-pdf-image hidden>
+            <pre class="pdf-viewer-text" data-pdf-text hidden></pre>
+        </div>
+    </div>
+</dialog>
+<dialog class="modal" id="document-versions-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Biblioteca documental</div><h2>Versiones</h2><p class="modal-description" data-document-label></p>
+    <div class="version-list" data-version-list></div>
+</dialog>
+<dialog class="modal" id="user-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Administración</div><h2>Crear usuario</h2><p class="modal-description">La persona podrá entrar con este correo y esta contraseña.</p>
+    <form class="form-stack" data-user-form>
+        <label>Nombre<input name="name" required minlength="2" maxlength="160"></label>
+        <label>Correo electrónico<input name="email" type="email" required></label>
+        <label>Contraseña temporal<input name="password" type="password" required minlength="12"></label>
+        <label>Rol<select name="role" required><option value="consultant">Usuario consultor</option><option value="analyst">Especialista / analista</option><option value="records_manager">Responsable documental</option><option value="administrator">Administrador</option></select></label>
+        <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-primary" type="submit">Crear usuario</button></div>
+    </form>
+</dialog>
+<dialog class="modal" id="category-modal">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar"><i data-icon="close"></i></button></form>
+    <div class="modal-eyebrow">Organización</div><h2>Nueva categoría</h2><p class="modal-description">Sirve para agrupar expedientes y documentos.</p>
+    <form class="form-stack" data-category-form>
+        <label>Nombre<input name="name" required maxlength="120"></label>
+        <label>Descripción<textarea name="description" rows="3" maxlength="1000"></textarea></label>
+        <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-primary" type="submit">Crear categoría</button></div>
+    </form>
+</dialog>
+<div class="toast-region" aria-live="polite" data-toast-region></div>
+</body>
+</html>

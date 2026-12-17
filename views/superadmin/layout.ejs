@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= title %> | SuperAdmin · LegalCloud AI</title>
+  <link rel="preconnect" href="https://fonts.bunny.net">
+  <link href="https://fonts.bunny.net/css?family=instrument-sans:400,500,600,700|instrument-serif:400" rel="stylesheet">
+  <link rel="stylesheet" href="/css/superadmin.css">
+</head>
+<body>
+  <div class="sa-shell">
+    <aside class="sa-sidebar">
+      <a class="sa-brand" href="/superadmin">
+        <span class="sa-brand-mark">lc.</span>
+        <span>
+          <strong>LegalCloud AI</strong>
+          <small>Panel de plataforma</small>
+        </span>
+      </a>
+      <nav class="sa-nav" aria-label="Navegación principal">
+        <a href="/superadmin" class="<%= activeNav === 'dashboard' ? 'is-active' : '' %>">Resumen</a>
+        <a href="/superadmin/tenants" class="<%= activeNav === 'tenants' ? 'is-active' : '' %>">Organizaciones</a>
+        <a href="/superadmin/tenants/create" class="<%= activeNav === 'create' ? 'is-active' : '' %>">Nueva organización</a>
+      </nav>
+      <div class="sa-sidebar-foot">
+        <div class="sa-user">
+          <strong><%= superAdmin.name %></strong>
+          <small><%= superAdmin.email %></small>
+        </div>
+        <form method="POST" action="/superadmin/logout">
+          <button type="submit" class="sa-link-btn">Cerrar sesión</button>
+        </form>
+      </div>
+    </aside>
+    <main class="sa-main">
+      <% if (flash) { %>
+        <div class="sa-flash" role="status"><%= flash %></div>
+      <% } %>
+      <% if (error) { %>
+        <div class="sa-error" role="alert"><%= error %></div>
+      <% } %>
+      <%- body %>
+    </main>
+  </div>
+</body>
+</html>

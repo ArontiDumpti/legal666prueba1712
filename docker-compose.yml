@@ -1,0 +1,60 @@
+services:
+  auth-service:
+    build:
+      context: .
+      dockerfile: services/auth-service/Dockerfile
+    environment:
+      PORT: 4001
+      SQL_HOST: ${SQL_HOST}
+      SQL_USER: ${SQL_USER}
+      SQL_PASSWORD: ${SQL_PASSWORD}
+      SQL_DB_NAME: ${SQL_DB_NAME}
+      SUPERADMIN_EMAIL: ${SUPERADMIN_EMAIL:-}
+      SUPERADMIN_PASSWORD: ${SUPERADMIN_PASSWORD:-}
+    ports:
+      - "4001:4001"
+
+  documents-service:
+    build:
+      context: .
+      dockerfile: services/documents-service/Dockerfile
+    environment:
+      PORT: 4002
+      SQL_HOST: ${SQL_HOST}
+      SQL_USER: ${SQL_USER}
+      SQL_PASSWORD: ${SQL_PASSWORD}
+      SQL_DB_NAME: ${SQL_DB_NAME}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    ports:
+      - "4002:4002"
+
+  ai-service:
+    build:
+      context: .
+      dockerfile: services/ai-service/Dockerfile
+    environment:
+      PORT: 4003
+      SQL_HOST: ${SQL_HOST}
+      SQL_USER: ${SQL_USER}
+      SQL_PASSWORD: ${SQL_PASSWORD}
+      SQL_DB_NAME: ${SQL_DB_NAME}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+    ports:
+      - "4003:4003"
+
+  gateway:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    environment:
+      PORT: 3000
+      AUTH_SERVICE_URL: http://auth-service:4001
+      DOCUMENTS_SERVICE_URL: http://documents-service:4002
+      AI_SERVICE_URL: http://ai-service:4003
+    ports:
+      - "3000:3000"
+    depends_on:
+      - auth-service
+      - documents-service
+      - ai-service

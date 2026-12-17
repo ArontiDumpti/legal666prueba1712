@@ -1,0 +1,11 @@
+@import 'tailwindcss';
+
+@source '../../index.html';
+@source '../js/**/*.js';
+
+@import './legalcloud/base.css';
+@import './legalcloud/themes.css';
+@import './legalcloud/shell.css';
+@import './legalcloud/components.css';
+@import './legalcloud/landing.css';
+@import './legalcloud/responsive.css';

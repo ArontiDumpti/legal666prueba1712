@@ -1,0 +1,13 @@
+node_modules
+dist
+build
+coverage
+.git
+.gitignore
+.aistudio
+.env
+.env.*
+*.log
+.DS_Store
+bun.lock
+README.md

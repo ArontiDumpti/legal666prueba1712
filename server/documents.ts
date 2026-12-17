@@ -1,0 +1,365 @@
+import { extractText } from 'unpdf';
+import { db, newId, serializeDocument } from './store.ts';
+import type { DocumentChunkRecord, DocumentRecord, DocumentVersionRecord, RagSource } from './types.ts';
+
+const CHUNK_WORDS = 240;
+const CHUNK_OVERLAP = 40;
+const MAX_SOURCE_CHARS = 100_000;
+const MAX_EXCERPT_CHARS = 800;
+
+const STOP_WORDS = new Set([
+  'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas', 'de', 'del', 'al', 'a', 'en', 'con', 'por',
+  'para', 'que', 'se', 'su', 'sus', 'y', 'o', 'u', 'e', 'es', 'son', 'fue', 'ser', 'como', 'mas',
+  'pero', 'si', 'no', 'le', 'les', 'lo', 'me', 'te', 'nos', 'mi', 'tu', 'cual', 'cuales', 'quien',
+  'quienes', 'donde', 'cuando', 'este', 'esta', 'estos', 'estas', 'ese', 'esa', 'esos', 'esas',
+  'aquel', 'aquella', 'entre', 'sobre', 'sin', 'hasta', 'desde', 'hacia', 'ante', 'bajo', 'segun',
+  'hay', 'tiene', 'tienen', 'puede', 'pueden', 'todo', 'toda', 'todos', 'todas', 'uno', 'dos',
+]);
+
+const EXTERNAL_LEGAL_PATTERN =
+  /conocimiento\s+jur[ií]dico|doctrina|fuera\s+del\s+expediente|contexto\s+legal\s+general|en\s+t[eé]rminos\s+generales|complementa(?:r)?\s+con\s+(?:la\s+)?(?:norma|ley|doctrina)|informaci[oó]n\s+externa/iu;
+
+export function wantsExternalLegalContext(question: string): boolean {
+  return EXTERNAL_LEGAL_PATTERN.test(question);
+}
+
+export function normalizeText(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function tokenizeQuery(query: string): string[] {
+  const normalized = normalizeText(query);
+  if (!normalized) return [];
+  const raw = normalized.split(' ').filter((token) => token.length >= 2);
+  const meaningful = raw.filter((token) => !STOP_WORDS.has(token));
+  const unique = Array.from(new Set(meaningful.length > 0 ? meaningful : raw));
+  return unique.slice(0, 24);
+}
+
+function cleanPageText(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u0000/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
+export async function extractDocumentText(
+  buffer: Buffer,
+  mimeType: string,
+  fileName: string,
+): Promise<{ text: string; pages: string[] }> {
+  const lowerMime = (mimeType || '').toLowerCase();
+  const lowerName = (fileName || '').toLowerCase();
+
+  if (lowerMime.includes('pdf') || lowerName.endsWith('.pdf')) {
+    const data = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    const extracted = await extractText(data, { mergePages: false });
+    const rawPages = Array.isArray(extracted.text) ? extracted.text : [String(extracted.text ?? '')];
+    const pages = rawPages.map((page) => cleanPageText(String(page ?? '')));
+    const combined = pages.filter((p) => p.length > 0).join('\n\n').trim();
+    return { text: combined, pages };
+  }
+
+  if (
+    lowerMime.startsWith('text/') ||
+    /\.(txt|md|markdown|csv|json|xml|log|rtf)$/i.test(lowerName)
+  ) {
+    const raw = buffer.toString('utf8');
+    const pages = raw.split('\f').map(cleanPageText);
+    const combined = pages.filter((p) => p.length > 0).join('\n\n').trim();
+    return { text: combined, pages };
+  }
+
+  return { text: '', pages: [] };
+}
+
+export function buildChunksForVersion(version: DocumentVersionRecord): DocumentChunkRecord[] {
+  const chunks: DocumentChunkRecord[] = [];
+  const step = Math.max(1, CHUNK_WORDS - CHUNK_OVERLAP);
+  let chunkIndex = 0;
+
+  const pages = version.pages.length > 0 ? version.pages : version.extractedText ? [version.extractedText] : [];
+
+  for (let i = 0; i < pages.length; i += 1) {
+    const pageNumber = i + 1;
+    const pageText = pages[i].trim();
+    if (!pageText) continue;
+
+    const words = pageText.split(/\s+/);
+    if (words.length <= CHUNK_WORDS) {
+      chunks.push({
+        id: newId(),
+        organizationId: version.organizationId,
+        documentId: version.documentId,
+        versionId: version.id,
+        chunkIndex,
+        page: pageNumber,
+        text: pageText,
+        normalized: normalizeText(pageText),
+      });
+      chunkIndex += 1;
+      continue;
+    }
+
+    for (let start = 0; start < words.length; start += step) {
+      const slice = words.slice(start, start + CHUNK_WORDS).join(' ').trim();
+      if (!slice) break;
+      chunks.push({
+        id: newId(),
+        organizationId: version.organizationId,
+        documentId: version.documentId,
+        versionId: version.id,
+        chunkIndex,
+        page: pageNumber,
+        text: slice,
+        normalized: normalizeText(slice),
+      });
+      chunkIndex += 1;
+      if (start + CHUNK_WORDS >= words.length) break;
+    }
+  }
+
+  return chunks;
+}
+
+export function indexVersionChunks(version: DocumentVersionRecord): DocumentChunkRecord[] {
+  const chunks = buildChunksForVersion(version);
+  db.documentChunks.set(version.id, chunks);
+  return chunks;
+}
+
+function scoreNormalized(haystack: string, needlePhrase: string, tokens: string[]): {
+  score: number;
+  matchedTokens: string[];
+} {
+  if (!haystack || (tokens.length === 0 && !needlePhrase)) {
+    return { score: 0, matchedTokens: [] };
+  }
+  let score = 0;
+  const matchedTokens: string[] = [];
+
+  if (needlePhrase.length >= 3 && haystack.includes(needlePhrase)) {
+    score += 8;
+  }
+
+  for (const token of tokens) {
+    let idx = haystack.indexOf(token);
+    if (idx === -1) continue;
+    matchedTokens.push(token);
+    let occurrences = 0;
+    while (idx !== -1 && occurrences < 6) {
+      occurrences += 1;
+      idx = haystack.indexOf(token, idx + token.length);
+    }
+    score += 2 + Math.min(occurrences, 4) * 0.6;
+  }
+
+  if (tokens.length > 0 && matchedTokens.length === tokens.length) {
+    score += 4;
+  }
+
+  return { score, matchedTokens };
+}
+
+function buildExcerpt(text: string, tokens: string[], maxChars = MAX_EXCERPT_CHARS): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+
+  const lower = clean.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  let bestPos = -1;
+  for (const token of tokens) {
+    const pos = lower.indexOf(token);
+    if (pos !== -1 && (bestPos === -1 || pos < bestPos)) {
+      bestPos = pos;
+    }
+  }
+
+  if (bestPos === -1) {
+    return `${clean.slice(0, maxChars - 1).trimEnd()}…`;
+  }
+
+  const start = Math.max(0, bestPos - Math.floor(maxChars * 0.28));
+  const end = Math.min(clean.length, start + maxChars);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < clean.length ? '…' : '';
+  return `${prefix}${clean.slice(start, end).trim()}${suffix}`;
+}
+
+export interface SearchHit {
+  document: ReturnType<typeof serializeDocument>;
+  score: number;
+  excerpt: string;
+  page: number | null;
+  match: 'exact';
+  highlights: string[];
+}
+
+export function searchOrganizationDocuments(params: {
+  organizationId: string;
+  query: string;
+  caseId?: string;
+  categoryId?: string;
+}): SearchHit[] {
+  const phrase = normalizeText(params.query);
+  const tokens = tokenizeQuery(params.query);
+  if (!phrase && tokens.length === 0) return [];
+
+  const hits: SearchHit[] = [];
+
+  for (const doc of db.documents.values()) {
+    if (doc.organizationId !== params.organizationId || doc.archivedAt) continue;
+    if (params.caseId && doc.caseId !== params.caseId) continue;
+    if (params.categoryId && doc.categoryId !== params.categoryId) continue;
+
+    const titleNorm = normalizeText(`${doc.title} ${doc.description ?? ''}`);
+    const titleMatch = scoreNormalized(titleNorm, phrase, tokens);
+
+    let bestChunk: DocumentChunkRecord | null = null;
+    let bestChunkScore = 0;
+    let bestChunkTokens: string[] = [];
+
+    if (doc.currentVersionId) {
+      const chunks = db.documentChunks.get(doc.currentVersionId) ?? [];
+      for (const chunk of chunks) {
+        const res = scoreNormalized(chunk.normalized, phrase, tokens);
+        if (res.score > bestChunkScore) {
+          bestChunkScore = res.score;
+          bestChunk = chunk;
+          bestChunkTokens = res.matchedTokens;
+        }
+      }
+    }
+
+    const totalScore = titleMatch.score * 1.35 + bestChunkScore;
+    if (totalScore <= 0) continue;
+
+    const highlights = Array.from(new Set([...titleMatch.matchedTokens, ...bestChunkTokens]));
+    const excerpt = bestChunk
+      ? buildExcerpt(bestChunk.text, tokens, 360)
+      : (doc.description?.trim() || doc.title);
+
+    hits.push({
+      document: serializeDocument(doc),
+      score: Math.round(totalScore * 100) / 100,
+      excerpt,
+      page: bestChunk ? bestChunk.page : null,
+      match: 'exact',
+      highlights,
+    });
+  }
+
+  return hits.sort((a, b) => b.score - a.score);
+}
+
+function formatVersionContentForRag(version: DocumentVersionRecord): string {
+  const nonEmptyPages = version.pages
+    .map((text, idx) => ({ page: idx + 1, text: text.trim() }))
+    .filter((entry) => entry.text.length > 0);
+
+  let combined: string;
+  if (nonEmptyPages.length > 1) {
+    combined = nonEmptyPages.map((entry) => `[Página ${entry.page}]\n${entry.text}`).join('\n\n');
+  } else if (nonEmptyPages.length === 1) {
+    combined = nonEmptyPages[0].text;
+  } else {
+    combined = version.extractedText.trim();
+  }
+
+  if (combined.length > MAX_SOURCE_CHARS) {
+    return `${combined.slice(0, MAX_SOURCE_CHARS)}\n\n[Texto truncado por longitud máxima]`;
+  }
+  return combined;
+}
+
+export function buildRagSources(params: {
+  organizationId: string;
+  question: string;
+  caseId?: string | null;
+  documentIds?: string[];
+}): RagSource[] {
+  const phrase = normalizeText(params.question);
+  const tokens = tokenizeQuery(params.question);
+  const requestedIds = (params.documentIds ?? []).filter((id) => typeof id === 'string' && id.trim().length > 0);
+
+  if (requestedIds.length > 0) {
+    const sources: RagSource[] = [];
+    for (const docId of requestedIds) {
+      const doc = db.documents.get(docId);
+      if (!doc || doc.organizationId !== params.organizationId || doc.archivedAt) continue;
+      if (params.caseId && doc.caseId !== params.caseId) continue;
+      if (!doc.currentVersionId) continue;
+      const version = db.documentVersions.get(doc.currentVersionId);
+      if (!version || version.extractedText.trim().length === 0) continue;
+
+      let chunks = db.documentChunks.get(version.id) ?? [];
+      if (chunks.length === 0) {
+        chunks = indexVersionChunks(version);
+      }
+
+      let bestChunk: DocumentChunkRecord | null = null;
+      let bestScore = -1;
+      for (const chunk of chunks) {
+        const res = scoreNormalized(chunk.normalized, phrase, tokens);
+        if (res.score > bestScore) {
+          bestScore = res.score;
+          bestChunk = chunk;
+        }
+      }
+
+      const fallbackChunk = bestChunk ?? chunks[0] ?? null;
+      const excerpt = fallbackChunk
+        ? buildExcerpt(fallbackChunk.text, tokens, MAX_EXCERPT_CHARS)
+        : buildExcerpt(version.extractedText, tokens, MAX_EXCERPT_CHARS);
+
+      sources.push({
+        reference: sources.length + 1,
+        documentId: doc.id,
+        versionId: version.id,
+        title: doc.title,
+        page: fallbackChunk ? fallbackChunk.page : version.pages.length > 0 ? 1 : null,
+        excerpt,
+        content: formatVersionContentForRag(version),
+        relevance: bestScore > 0 ? Math.min(1, Math.round((bestScore / 20) * 100) / 100) : 0.75,
+      });
+    }
+    return sources;
+  }
+
+  const scored: Array<{ doc: DocumentRecord; version: DocumentVersionRecord; chunk: DocumentChunkRecord; score: number }> = [];
+  for (const doc of db.documents.values()) {
+    if (doc.organizationId !== params.organizationId || doc.archivedAt) continue;
+    if (params.caseId && doc.caseId !== params.caseId) continue;
+    if (!doc.currentVersionId) continue;
+    const version = db.documentVersions.get(doc.currentVersionId);
+    if (!version || version.extractedText.trim().length === 0) continue;
+    const chunks = db.documentChunks.get(version.id) ?? [];
+    for (const chunk of chunks) {
+      const res = scoreNormalized(chunk.normalized, phrase, tokens);
+      if (res.score > 0) {
+        scored.push({ doc, version, chunk, score: res.score });
+      }
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored.slice(0, 6);
+  return top.map((item, idx) => ({
+    reference: idx + 1,
+    documentId: item.doc.id,
+    versionId: item.version.id,
+    title: item.doc.title,
+    page: item.chunk.page,
+    excerpt: buildExcerpt(item.chunk.text, tokens, MAX_EXCERPT_CHARS),
+    content: item.chunk.text,
+    relevance: Math.min(1, Math.round((item.score / 20) * 100) / 100),
+  }));
+}

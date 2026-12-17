@@ -1,0 +1,126 @@
+<header class="sa-page-head">
+  <div>
+    <p class="sa-kicker">Organización · <code><%= tenant.slug %></code></p>
+    <h1><%= tenant.name %></h1>
+    <p class="sa-muted">
+      Plan <span class="sa-badge sa-badge-plan-<%= tenant.plan %>"><%= tenant.plan %></span>
+      &nbsp;·&nbsp;
+      Estado <span class="sa-badge sa-badge-<%= tenant.status %>"><%= tenant.status %></span>
+    </p>
+  </div>
+  <div class="sa-actions">
+    <a class="sa-btn sa-btn-quiet" href="/superadmin/tenants">Volver</a>
+    <% if (tenant.status === 'active') { %>
+      <form method="POST" action="/superadmin/tenants/<%= tenant.id %>/suspend">
+        <button type="submit" class="sa-btn sa-btn-danger">Suspender</button>
+      </form>
+    <% } else { %>
+      <form method="POST" action="/superadmin/tenants/<%= tenant.id %>/activate">
+        <button type="submit" class="sa-btn sa-btn-primary">Activar</button>
+      </form>
+    <% } %>
+  </div>
+</header>
+
+<section class="sa-stats" aria-label="Resumen de la organización">
+  <article>
+    <span>Usuarios</span>
+    <strong><%= counts.users %></strong>
+  </article>
+  <article>
+    <span>Expedientes</span>
+    <strong><%= counts.cases %></strong>
+  </article>
+  <article>
+    <span>Documentos</span>
+    <strong><%= counts.documents %></strong>
+  </article>
+  <article>
+    <span>Plan vigente</span>
+    <strong><%= tenant.plan.charAt(0).toUpperCase() + tenant.plan.slice(1) %></strong>
+  </article>
+</section>
+
+<div class="sa-grid-2">
+  <section class="sa-card">
+    <div class="sa-card-head">
+      <h2>Usuarios del espacio</h2>
+    </div>
+    <div class="sa-table-wrap">
+      <table class="sa-table">
+        <thead>
+          <tr>
+            <th>Nombre</th>
+            <th>Correo</th>
+            <th>Rol</th>
+            <th>Estado</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (users.length === 0) { %>
+            <tr>
+              <td colspan="4" class="sa-muted">Sin usuarios registrados.</td>
+            </tr>
+          <% } else { %>
+            <% users.forEach((user) => { %>
+              <tr>
+                <td><strong><%= user.name %></strong></td>
+                <td><%= user.email %></td>
+                <td><%= user.role %></td>
+                <td><span class="sa-badge sa-badge-<%= user.status === 'active' ? 'active' : 'suspended' %>"><%= user.status %></span></td>
+              </tr>
+            <% }); %>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="sa-form">
+    <section class="sa-card">
+      <div class="sa-card-head">
+        <h2>Cambiar plan</h2>
+      </div>
+      <form class="sa-form" method="POST" action="/superadmin/tenants/<%= tenant.id %>/plan">
+        <label>
+          Plan asignado
+          <select name="plan" required>
+            <option value="free" <%= tenant.plan === 'free' ? 'selected' : '' %>>Free (1 GB, 3 cuentas)</option>
+            <option value="pro" <%= tenant.plan === 'pro' ? 'selected' : '' %>>Pro (100 GB, todas las funciones)</option>
+            <option value="enterprise" <%= tenant.plan === 'enterprise' ? 'selected' : '' %>>Enterprise (ilimitado)</option>
+          </select>
+        </label>
+        <div class="sa-form-actions">
+          <button type="submit" class="sa-btn sa-btn-primary">Guardar plan</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="sa-card">
+      <div class="sa-card-head">
+        <h2>Agregar administrador</h2>
+      </div>
+      <form class="sa-form" method="POST" action="/superadmin/tenants/<%= tenant.id %>/admins">
+        <label>
+          Nombre
+          <input type="text" name="name" required minlength="2" maxlength="160">
+        </label>
+        <label>
+          Correo
+          <input type="email" name="email" required maxlength="255">
+        </label>
+        <label>
+          Contraseña (mínimo 12 caracteres)
+          <input type="password" name="password" required minlength="12">
+        </label>
+        <label>
+          Confirmar contraseña
+          <input type="password" name="password_confirmation" required minlength="12">
+        </label>
+        <div class="sa-form-actions">
+          <button type="submit" class="sa-btn sa-btn-primary">Crear administrador</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>

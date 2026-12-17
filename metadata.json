@@ -1,0 +1,6 @@
+{
+  "name": "LegalCloud AI",
+  "description": "Plataforma de gestión documental jurídica con expedientes, control de versiones, extracción de texto y asistente de IA fundamentado en documentos.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

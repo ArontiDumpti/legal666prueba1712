@@ -1,0 +1,58 @@
+<header class="sa-page-head">
+  <div>
+    <p class="sa-kicker">Organizaciones</p>
+    <h1>Espacios registrados</h1>
+    <p class="sa-muted">Gestiona planes, estado de acceso y administradores de cada organización.</p>
+  </div>
+  <div class="sa-actions">
+    <a class="sa-btn sa-btn-primary" href="/superadmin/tenants/create">Nueva organización</a>
+  </div>
+</header>
+
+<section class="sa-card">
+  <div class="sa-table-wrap">
+    <table class="sa-table">
+      <thead>
+        <tr>
+          <th>Organización</th>
+          <th>Slug</th>
+          <th>Plan</th>
+          <th>Estado</th>
+          <th>Usuarios</th>
+          <th>Creada</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (tenants.length === 0) { %>
+          <tr>
+            <td colspan="7" class="sa-muted">No hay organizaciones creadas todavía.</td>
+          </tr>
+        <% } else { %>
+          <% tenants.forEach((tenant) => { %>
+            <tr>
+              <td><strong><%= tenant.name %></strong></td>
+              <td><code><%= tenant.slug %></code></td>
+              <td><span class="sa-badge sa-badge-plan-<%= tenant.plan %>"><%= tenant.plan %></span></td>
+              <td><span class="sa-badge sa-badge-<%= tenant.status %>"><%= tenant.status %></span></td>
+              <td><%= tenant.userCount %></td>
+              <td><%= tenant.createdAt.slice(0, 10) %></td>
+              <td><a href="/superadmin/tenants/<%= tenant.id %>">Administrar</a></td>
+            </tr>
+          <% }); %>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+  <% if (meta.lastPage > 1) { %>
+    <div class="sa-pagination sa-actions">
+      <% if (meta.currentPage > 1) { %>
+        <a class="sa-btn sa-btn-quiet" href="/superadmin/tenants?page=<%= meta.currentPage - 1 %>">Anterior</a>
+      <% } %>
+      <span class="sa-muted">Página <%= meta.currentPage %> de <%= meta.lastPage %> (<%= meta.total %> en total)</span>
+      <% if (meta.currentPage < meta.lastPage) { %>
+        <a class="sa-btn sa-btn-quiet" href="/superadmin/tenants?page=<%= meta.currentPage + 1 %>">Siguiente</a>
+      <% } %>
+    </div>
+  <% } %>
+</section>
