@@ -229,10 +229,22 @@ function assistantMessageHtml(message, index) {
 	return `<div class="chat-row is-assistant" data-chat-index="${index}"><span class="chat-avatar" aria-hidden="true">${icon('sparkles')}</span><div class="chat-bubble assistant"><div class="chat-bubble-label">Legal AI</div><div class="chat-markdown">${linkCitationBadges(renderChatMarkdown(message.text), citations)}</div>${cards}${actions}</div></div>`;
 }
 function conversationListHtml() {
-	const threads = state.conversations || [];
+	const allThreads = state.conversations || [];
+	const activeDocId = state.assistantDocumentId || '';
+	const activeCaseId = state.assistantCaseId || '';
+	const threads = activeDocId
+		? allThreads.filter(
+			(item) => item.documentId === activeDocId || (!item.documentId && activeCaseId && item.caseId === activeCaseId),
+		)
+		: activeCaseId
+			? allThreads.filter((item) => item.caseId === activeCaseId)
+			: allThreads;
+	const emptyLabel = activeDocId
+		? 'Sin conversaciones guardadas para este documento.'
+		: 'Sin conversaciones anteriores.';
 	const rows = threads.length
 		? threads.map((item) => `<div class="conversation-row${item.id === state.conversationId ? ' is-current' : ''}"><button type="button" data-conversation-open="${escapeHtml(item.id)}">${escapeHtml(item.title || 'Consulta')}</button><button class="conversation-delete" type="button" data-conversation-delete="${escapeHtml(item.id)}" aria-label="Eliminar conversación">${icon('trash')}</button></div>`).join('')
-		: '<p class="conversation-empty">Sin conversaciones anteriores.</p>';
+		: `<p class="conversation-empty">${emptyLabel}</p>`;
 	return `<div class="conversation-list" aria-label="Conversaciones anteriores">${rows}</div>`;
 }
 function analysisGridHtml(ready) {

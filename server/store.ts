@@ -840,6 +840,8 @@ export function serializeConversation(conv: ConversationRecord) {
     id: conv.id,
     title: conv.title,
     caseId: conv.caseId,
+    documentId: conv.documentId ?? null,
+    messageCount: Array.isArray(conv.messagesJson) ? conv.messagesJson.length : 0,
     createdAt: conv.createdAt,
     updatedAt: conv.updatedAt,
   };

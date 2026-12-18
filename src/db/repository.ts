@@ -208,7 +208,11 @@ function mapConversation(row: typeof conversations.$inferSelect): ConversationRe
     organizationId: row.organizationId,
     userId: row.userId,
     caseId: row.caseId ?? null,
+    documentId: row.documentId ?? null,
     title: row.title,
+    messagesJson: Array.isArray(row.messagesJson)
+      ? (row.messagesJson as ConversationRecord['messagesJson'])
+      : [],
     createdAt: toIso(row.createdAt),
     updatedAt: toIso(row.updatedAt),
   };
@@ -1657,12 +1661,20 @@ export async function buildDashboardPg(auth: AuthContext): Promise<Record<string
 // Domain 3: AI Assistant Conversations & Messages
 // ============================================================================
 
-export async function listConversationsPg(orgId: string, userId: string): Promise<ConversationRecord[]> {
+export async function listConversationsPg(
+  orgId: string,
+  userId: string,
+  documentId?: string | null,
+): Promise<ConversationRecord[]> {
   try {
+    const conditions = [eq(conversations.organizationId, orgId), eq(conversations.userId, userId)];
+    if (documentId) {
+      conditions.push(eq(conversations.documentId, documentId));
+    }
     const rows = await db
       .select()
       .from(conversations)
-      .where(and(eq(conversations.organizationId, orgId), eq(conversations.userId, userId)))
+      .where(and(...conditions))
       .orderBy(desc(conversations.updatedAt));
     return rows.map(mapConversation);
   } catch (err) {
@@ -1683,6 +1695,7 @@ export async function createConversationPg(input: {
   organizationId: string;
   userId: string;
   caseId: string | null;
+  documentId?: string | null;
   title: string;
 }): Promise<ConversationRecord> {
   try {
@@ -1694,7 +1707,9 @@ export async function createConversationPg(input: {
         organizationId: input.organizationId,
         userId: input.userId,
         caseId: input.caseId,
+        documentId: input.documentId ?? null,
         title: input.title,
+        messagesJson: [],
         createdAt: now,
         updatedAt: now,
       })
@@ -1705,14 +1720,51 @@ export async function createConversationPg(input: {
   }
 }
 
-export async function touchConversationPg(id: string, title?: string): Promise<void> {
+export async function touchConversationPg(
+  id: string,
+  title?: string,
+  documentId?: string | null,
+): Promise<void> {
   try {
     await db
       .update(conversations)
-      .set({ ...(title ? { title } : {}), updatedAt: new Date() })
+      .set({
+        ...(title ? { title } : {}),
+        ...(documentId ? { documentId } : {}),
+        updatedAt: new Date(),
+      })
       .where(eq(conversations.id, id));
   } catch (err) {
     throw dbError('touchConversationPg', err);
+  }
+}
+
+export async function syncConversationMessagesJsonPg(conversationId: string): Promise<void> {
+  try {
+    const rows = await db
+      .select()
+      .from(assistantMessages)
+      .where(eq(assistantMessages.conversationId, conversationId))
+      .orderBy(assistantMessages.createdAt);
+
+    const snapshot = rows.map((row) => ({
+      id: row.id,
+      role: row.role as 'user' | 'assistant',
+      content: row.content,
+      status: row.status,
+      citations: Array.isArray(row.citations) ? (row.citations as CitationItem[]) : [],
+      createdAt: toIso(row.createdAt),
+    }));
+
+    await db
+      .update(conversations)
+      .set({
+        messagesJson: snapshot,
+        updatedAt: new Date(),
+      })
+      .where(eq(conversations.id, conversationId));
+  } catch (err) {
+    console.warn('[LegalCloud][DB] Failed to sync messages_json:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -1759,6 +1811,7 @@ export async function createMessagePg(input: {
         createdAt: new Date(),
       })
       .returning();
+    await syncConversationMessagesJsonPg(input.conversationId);
     return mapMessage(row);
   } catch (err) {
     throw dbError('createMessagePg', err);
@@ -1771,7 +1824,11 @@ export async function updateMessagePg(
 ): Promise<AssistantMessageRecord | null> {
   try {
     const [row] = await db.update(assistantMessages).set(patch).where(eq(assistantMessages.id, id)).returning();
-    return row ? mapMessage(row) : null;
+    if (row) {
+      await syncConversationMessagesJsonPg(row.conversationId);
+      return mapMessage(row);
+    }
+    return null;
   } catch (err) {
     throw dbError('updateMessagePg', err);
   }

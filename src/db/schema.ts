@@ -285,11 +285,31 @@ export const conversations = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     caseId: text('case_id'),
+    documentId: text('document_id'),
     title: text('title').notNull(),
+    messagesJson: jsonb('messages_json').$type<Array<{
+      id: string;
+      role: 'user' | 'assistant';
+      content: string;
+      status: string;
+      citations: Array<{
+        reference: number;
+        documentId: string;
+        versionId: string;
+        title: string;
+        page: number | null;
+        excerpt: string;
+        relevance: number;
+      }>;
+      createdAt: string;
+    }>>().notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('conversations_org_user_idx').on(table.organizationId, table.userId)],
+  (table) => [
+    index('conversations_org_user_idx').on(table.organizationId, table.userId),
+    index('conversations_org_doc_idx').on(table.organizationId, table.documentId),
+  ],
 );
 
 export const assistantMessages = pgTable(

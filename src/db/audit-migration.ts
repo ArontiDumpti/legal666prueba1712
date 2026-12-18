@@ -175,6 +175,67 @@ async function runAuditBootstrap(): Promise<{ migrated: number; triggerActive: b
     `);
 
     migrated = result.rowCount ?? 0;
+
+    // Ensure conversations table has document_id & messages_json columns (for Cloud Run upgrades) and backfill JSON
+    try {
+      await clientPool.query(`
+        ALTER TABLE public.conversations
+          ADD COLUMN IF NOT EXISTS document_id TEXT,
+          ADD COLUMN IF NOT EXISTS messages_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+        CREATE INDEX IF NOT EXISTS conversations_org_doc_idx
+          ON public.conversations (organization_id, document_id);
+      `);
+    } catch (convDdlErr) {
+      const code = (convDdlErr as { code?: string } | null)?.code;
+      if (code !== '42501') {
+        console.warn('[LegalCloud][Migrations] Could not alter conversations table:', convDdlErr instanceof Error ? convDdlErr.message : convDdlErr);
+      }
+    }
+
+    try {
+      await clientPool.query(`
+        UPDATE public.conversations c
+        SET messages_json = COALESCE(
+          (
+            SELECT jsonb_agg(
+              jsonb_build_object(
+                'id', m.id,
+                'role', m.role,
+                'content', m.content,
+                'status', m.status,
+                'citations', COALESCE(m.citations, '[]'::jsonb),
+                'createdAt', to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+              )
+              ORDER BY m.created_at ASC
+            )
+            FROM public.assistant_messages m
+            WHERE m.conversation_id = c.id
+          ),
+          '[]'::jsonb
+        )
+        WHERE (c.messages_json IS NULL OR jsonb_array_length(c.messages_json) = 0)
+          AND EXISTS (SELECT 1 FROM public.assistant_messages m WHERE m.conversation_id = c.id);
+      `);
+
+      await clientPool.query(`
+        UPDATE public.conversations c
+        SET document_id = sub.doc_id
+        FROM (
+          SELECT DISTINCT ON (m.conversation_id)
+            m.conversation_id,
+            (m.citations->0->>'documentId') AS doc_id
+          FROM public.assistant_messages m
+          WHERE m.citations IS NOT NULL
+            AND jsonb_array_length(m.citations) > 0
+            AND (m.citations->0->>'documentId') IS NOT NULL
+          ORDER BY m.conversation_id, m.created_at ASC
+        ) sub
+        WHERE c.id = sub.conversation_id
+          AND c.document_id IS NULL;
+      `);
+    } catch (backfillErr) {
+      console.warn('[LegalCloud][Migrations] Conversations JSON backfill skipped:', backfillErr instanceof Error ? backfillErr.message : backfillErr);
+    }
   } finally {
     if (owned) {
       await clientPool.end().catch(() => {});

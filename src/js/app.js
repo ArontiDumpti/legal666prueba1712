@@ -226,7 +226,14 @@ async function ask(question) {
 		const pending = state.chat[state.chat.length - 1];
 		try {
 			if (!state.conversationId) {
-				const conversation = await request(paths.conversations, { method: 'POST', body: JSON.stringify({ title: clean.slice(0, 80), caseId: state.assistantCaseId }) });
+				const conversation = await request(paths.conversations, {
+					method: 'POST',
+					body: JSON.stringify({
+						title: clean.slice(0, 80),
+						caseId: state.assistantCaseId,
+						documentId: state.assistantDocumentId || null,
+					}),
+				});
 				state.conversationId = conversation.data?.id || conversation.id;
 			}
 			let painted = false;
@@ -326,7 +333,8 @@ async function openCitedDocument(button) {
 	await showDocumentPdf(doc, { page, versionId });
 }
 async function openStoredConversation(id) {
-	if (!id || state.assistantBusy || id === state.conversationId) return;
+	if (!id || state.assistantBusy) return;
+	if (id === state.conversationId && state.chat.length > 0) return;
 	if (apiMode === 'demo') {
 		rememberLocalThread();
 		state.conversationId = id;
@@ -337,25 +345,36 @@ async function openStoredConversation(id) {
 	try {
 		const payload = await request(paths.conversation(id));
 		const data = payload.data || {};
+		const rawMessages = Array.isArray(data.messages)
+			? data.messages
+			: Array.isArray(payload.messages)
+				? payload.messages
+				: [];
 		state.conversationId = id;
 		if (data.caseId) {
 			state.assistantCaseId = data.caseId;
 			state.assistantExpandedCases[data.caseId] = true;
 		}
-		state.chat = (payload.messages || []).map((message) => ({
+		state.chat = rawMessages.map((message) => ({
 			role: message.role,
 			text: message.content || '',
 			status: message.status,
 			citations: (message.citations || []).map((item) => mapCitation(item)),
 		}));
 		const cited = state.chat.flatMap((message) => message.citations || []).find((item) => item.documentId);
-		if (cited?.documentId) {
-			state.assistantDocumentId = cited.documentId;
-			if (!documents.some((item) => item.id === cited.documentId)) {
+		const targetDocId = data.documentId || cited?.documentId || '';
+		if (targetDocId) {
+			state.assistantDocumentId = targetDocId;
+			if (!documents.some((item) => item.id === targetDocId)) {
 				try {
-					const documentPayload = await request(paths.document(cited.documentId));
+					const documentPayload = await request(paths.document(targetDocId));
 					if (documentPayload.data) documents.push(documentPayload.data);
 				} catch { /* El hilo se muestra aunque el archivo no esté en la biblioteca. */ }
+			}
+			const matchedDoc = documents.find((item) => item.id === targetDocId);
+			if (matchedDoc?.caseId) {
+				state.assistantCaseId = matchedDoc.caseId;
+				state.assistantExpandedCases[matchedDoc.caseId] = true;
 			}
 		}
 		render();

@@ -242,13 +242,15 @@ export function createAiServiceApp(): express.Express {
 
   const listConversations = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const auth = req.auth!;
-    const list = await listConversationsPg(auth.organization.id, auth.user.id);
+    const documentId = req.query.documentId ? String(req.query.documentId).trim() : null;
+    const list = await listConversationsPg(auth.organization.id, auth.user.id, documentId);
     res.json(paginate(list.map(serializeConversation), req.query.page, req.query.perPage));
   });
 
   const createConversation = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const auth = req.auth!;
     const caseId = req.body?.caseId ? String(req.body.caseId).trim() : null;
+    const documentId = req.body?.documentId ? String(req.body.documentId).trim() : null;
     if (caseId) {
       const c = await getCasePg(caseId);
       if (!c || c.organizationId !== auth.organization.id) {
@@ -261,6 +263,7 @@ export function createAiServiceApp(): express.Express {
       organizationId: auth.organization.id,
       userId: auth.user.id,
       caseId,
+      documentId,
       title,
     });
     res.status(201).json({ data: serializeConversation(conv) });
@@ -274,11 +277,24 @@ export function createAiServiceApp(): express.Express {
       return;
     }
     const msgs = await listMessagesPg(conv.id);
+    const serializedMessages =
+      msgs.length > 0
+        ? msgs.map(serializeMessage)
+        : (conv.messagesJson ?? []).map((m) => ({
+            id: m.id,
+            conversationId: conv.id,
+            role: m.role,
+            content: m.content,
+            status: m.status,
+            citations: m.citations ?? [],
+            createdAt: m.createdAt,
+          }));
     res.json({
       data: {
         ...serializeConversation(conv),
-        messages: msgs.map(serializeMessage),
+        messages: serializedMessages,
       },
+      messages: serializedMessages,
     });
   });
 
@@ -307,8 +323,11 @@ export function createAiServiceApp(): express.Express {
     }
     const caseId = req.body?.caseId ? String(req.body.caseId).trim() : conv.caseId;
     const documentIds = Array.isArray(req.body?.documentIds)
-      ? req.body.documentIds.map((v: unknown) => String(v))
-      : [];
+      ? req.body.documentIds.map((v: unknown) => String(v)).filter((v: string) => v.trim().length > 0)
+      : conv.documentId
+        ? [conv.documentId]
+        : [];
+    const primaryDocumentId = documentIds[0] ?? conv.documentId ?? null;
 
     const history = await listMessagesPg(conv.id);
     const userMessage = await createMessagePg({
@@ -321,7 +340,7 @@ export function createAiServiceApp(): express.Express {
     });
 
     const nextTitle = history.length === 0 ? question.slice(0, 72) : undefined;
-    await touchConversationPg(conv.id, nextTitle);
+    await touchConversationPg(conv.id, nextTitle, !conv.documentId ? primaryDocumentId : undefined);
 
     const [docs, versionsById, caseRecord] = await Promise.all([
       listDocumentsPg(auth.organization.id, false),

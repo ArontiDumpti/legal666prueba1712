@@ -91,7 +91,7 @@ export async function streamRequest(path, body, onToken) {
 }
 export async function loadConversations() {
 	if (apiMode === 'demo') return;
-	const payload = await request(`${paths.conversations}?perPage=20`);
+	const payload = await request(`${paths.conversations}?perPage=100`);
 	state.conversations = payload.data || [];
 }
 const pageSize = 20;

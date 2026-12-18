@@ -205,12 +205,23 @@ export interface CitationItem {
   relevance: number;
 }
 
+export interface StoredConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  status: 'completed' | 'failed' | 'processing' | 'streaming';
+  citations: CitationItem[];
+  createdAt: string;
+}
+
 export interface ConversationRecord {
   id: string;
   organizationId: string;
   userId: string;
   caseId: string | null;
+  documentId: string | null;
   title: string;
+  messagesJson: StoredConversationMessage[];
   createdAt: string;
   updatedAt: string;
 }
