@@ -162,7 +162,7 @@
                     <li><i data-icon="check"></i>Hasta 10 cuentas de equipo</li>
                     <li><i data-icon="check"></i>Almacenamiento hasta 100 GB</li>
                 </ul>
-                <button class="landing-btn landing-btn-solid" type="button" data-open-login>Iniciar sesión</button>
+                <button class="landing-btn landing-btn-solid" type="button" data-open-checkout="pro">Contratar Pro</button>
             </article>
             <article class="plan-card is-enterprise">
                 <span class="plan-badge">Enterprise</span>
@@ -175,7 +175,7 @@
                     <li><i data-icon="check"></i>Múltiples espacios institucionales</li>
                     <li><i data-icon="check"></i>Soporte y onboarding prioritario</li>
                 </ul>
-                <button class="landing-btn landing-btn-ghost" type="button" data-open-login>Iniciar sesión</button>
+                <button class="landing-btn landing-btn-ghost" type="button" data-open-checkout="enterprise">Contratar Enterprise</button>
             </article>
         </div>
     </section>
@@ -466,6 +466,136 @@
         <label>Descripción<textarea name="description" rows="3" maxlength="1000"></textarea></label>
         <div class="form-actions"><button class="button button-quiet" type="button" data-dismiss>Cancelar</button><button class="button button-primary" type="submit">Crear categoría</button></div>
     </form>
+</dialog>
+<dialog class="modal checkout-modal" id="checkout-modal" aria-labelledby="checkout-title">
+    <form method="dialog" class="modal-close-row"><button class="icon-button" aria-label="Cerrar pasarela de pago"><i data-icon="close"></i></button></form>
+    <div class="checkout-shell" data-checkout-body>
+        <aside class="checkout-summary">
+            <div class="checkout-brand"><span class="brand-mark">LC</span><span class="brand-name">LegalCloud<span>AI</span></span></div>
+            <p class="checkout-kicker">Suscripción</p>
+            <h2 id="checkout-title" data-checkout-plan-title>Plan Pro</h2>
+            <p class="checkout-plan-desc" data-checkout-plan-desc>OCR automático, búsqueda inteligente, asistente IA, hasta 10 cuentas y 100 GB.</p>
+            <div class="checkout-switch-group" role="group" aria-label="Cambiar plan">
+                <button type="button" class="checkout-switch-btn is-active" data-checkout-plan-pick="pro">Pro · $50</button>
+                <button type="button" class="checkout-switch-btn" data-checkout-plan-pick="enterprise">Enterprise · $350</button>
+            </div>
+            <div class="checkout-cycle-row" role="group" aria-label="Frecuencia de facturación">
+                <button type="button" class="checkout-cycle-btn is-active" data-checkout-cycle="monthly">Mensual</button>
+                <button type="button" class="checkout-cycle-btn" data-checkout-cycle="annual">Anual <em>−20%</em></button>
+            </div>
+            <div class="checkout-total-card">
+                <div class="checkout-line">
+                    <span data-checkout-line-label>Plan Pro (mensual)</span>
+                    <strong data-checkout-subtotal>$50.00</strong>
+                </div>
+                <div class="checkout-line is-savings" data-checkout-savings-row hidden>
+                    <span>Ahorro anual (20%)</span>
+                    <strong data-checkout-savings>−$120.00</strong>
+                </div>
+                <div class="checkout-line is-total">
+                    <span>Total hoy (USD)</span>
+                    <strong data-checkout-total>$50.00</strong>
+                </div>
+                <p class="checkout-renew-note" data-checkout-renew-note>Renovación mensual automática. Cancela cuando quieras.</p>
+            </div>
+            <ul class="checkout-feature-list" data-checkout-features></ul>
+            <p class="checkout-security-note"><i data-icon="shield"></i><span>Pago cifrado con TLS 1.3. No almacenamos el número completo de tu tarjeta ni tu CVC.</span></p>
+        </aside>
+
+        <div class="checkout-form-pane">
+            <form class="checkout-form" data-checkout-form novalidate>
+                <input type="hidden" name="plan" value="pro">
+                <input type="hidden" name="billingCycle" value="monthly">
+                <input type="hidden" name="paymentMethod" value="card">
+
+                <div class="checkout-section" data-checkout-account-section>
+                    <h3>1. Datos del espacio y titular</h3>
+                    <div class="checkout-grid-2">
+                        <label>Nombre del estudio u organización<input name="organization" type="text" autocomplete="organization" placeholder="Ej. Estudio Jurídico Andino" required minlength="2" maxlength="180"></label>
+                        <label>Tu nombre completo<input name="name" type="text" autocomplete="name" placeholder="Nombre y apellido" required minlength="2" maxlength="160"></label>
+                    </div>
+                    <div class="checkout-grid-2">
+                        <label>Correo electrónico<input name="email" type="email" autocomplete="email" placeholder="nombre@estudio.com" required></label>
+                        <label>Contraseña (mín. 12 caracteres)<input name="password" type="password" autocomplete="new-password" placeholder="Crea tu contraseña" required minlength="12"></label>
+                    </div>
+                </div>
+
+                <div class="checkout-existing-banner" data-checkout-existing-banner hidden>
+                    <div>
+                        <strong>Actualizando tu espacio actual</strong>
+                        <p data-checkout-existing-copy></p>
+                    </div>
+                </div>
+
+                <div class="checkout-section">
+                    <h3>2. Método de pago</h3>
+                    <div class="checkout-method-tabs" role="tablist" aria-label="Método de pago">
+                        <button type="button" role="tab" aria-selected="true" class="checkout-method-tab is-active" data-checkout-method="card">Tarjeta</button>
+                        <button type="button" role="tab" aria-selected="false" class="checkout-method-tab" data-checkout-method="yape">Yape / Plin</button>
+                        <button type="button" role="tab" aria-selected="false" class="checkout-method-tab" data-checkout-method="transfer">Factura / Transferencia</button>
+                    </div>
+
+                    <div class="checkout-method-panel" data-checkout-panel="card">
+                        <label>
+                            <span class="checkout-label-row"><span>Número de tarjeta</span><span class="checkout-card-brand" data-checkout-card-brand>Visa · Mastercard · Amex</span></span>
+                            <input name="cardNumber" type="text" inputmode="numeric" autocomplete="cc-number" placeholder="4242 4242 4242 4242" maxlength="19" data-checkout-card-number>
+                        </label>
+                        <div class="checkout-grid-2">
+                            <label>Vencimiento (MM/AA)<input name="cardExpiry" type="text" inputmode="numeric" autocomplete="cc-exp" placeholder="12/28" maxlength="5" data-checkout-card-expiry></label>
+                            <label>Código CVC<input name="cardCvc" type="password" inputmode="numeric" autocomplete="cc-csc" placeholder="123" maxlength="4" data-checkout-card-cvc></label>
+                        </div>
+                        <label>Nombre en la tarjeta<input name="cardHolder" type="text" autocomplete="cc-name" placeholder="Como aparece en la tarjeta" maxlength="120"></label>
+                    </div>
+
+                    <div class="checkout-method-panel" data-checkout-panel="yape" hidden>
+                        <div class="checkout-alt-box">
+                            <p>Ingresa tu número de celular afiliado a <strong>Yape o Plin</strong>. Activaremos tu plan al validar la operación.</p>
+                            <div class="checkout-grid-2">
+                                <label>Celular Yape / Plin<input name="payerPhone" type="tel" inputmode="tel" placeholder="+51 999 888 777" maxlength="20"></label>
+                                <label>Código de aprobación (6 dígitos)<input name="yapeCode" type="text" inputmode="numeric" placeholder="482910" maxlength="6"></label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="checkout-method-panel" data-checkout-panel="transfer" hidden>
+                        <div class="checkout-alt-box">
+                            <p>Ideal para estudios jurídicos y empresas que requieren <strong>factura electrónica</strong> y activación inmediata.</p>
+                            <dl class="checkout-bank-details">
+                                <div><dt>Beneficiario</dt><dd>LegalCloud AI S.A.C.</dd></div>
+                                <div><dt>Cuenta USD (CCI)</dt><dd>002-193-004819201055-12</dd></div>
+                            </dl>
+                        </div>
+                    </div>
+
+                    <label class="checkout-tax-field">RUC / NIT para factura (opcional)<input name="taxId" type="text" placeholder="Ej. 20601234567" maxlength="32"></label>
+                </div>
+
+                <p class="checkout-error" data-checkout-error hidden></p>
+
+                <div class="checkout-submit-row">
+                    <button class="button button-primary checkout-pay-btn" type="submit" data-checkout-submit>Pagar $50.00 USD y activar Pro</button>
+                    <p class="checkout-legal-note">Al confirmar aceptas los términos de suscripción de LegalCloud AI.</p>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="checkout-receipt" data-checkout-receipt hidden>
+        <div class="checkout-receipt-icon"><i data-icon="check"></i></div>
+        <p class="checkout-kicker">Pago confirmado</p>
+        <h2 data-checkout-receipt-title>Plan Pro activado</h2>
+        <p class="checkout-receipt-copy" data-checkout-receipt-copy>Tu espacio de trabajo ya cuenta con todas las funciones del plan contratado.</p>
+        <dl class="checkout-receipt-grid">
+            <div><dt>Referencia</dt><dd data-checkout-receipt-ref>—</dd></div>
+            <div><dt>Plan</dt><dd data-checkout-receipt-plan>—</dd></div>
+            <div><dt>Importe pagado</dt><dd data-checkout-receipt-amount>—</dd></div>
+            <div><dt>Método</dt><dd data-checkout-receipt-method>—</dd></div>
+            <div><dt>Próxima renovación</dt><dd data-checkout-receipt-next>—</dd></div>
+        </dl>
+        <div class="checkout-receipt-actions">
+            <button class="button button-primary" type="button" data-checkout-enter>Entrar a mi espacio</button>
+        </div>
+    </div>
 </dialog>
 <div class="toast-region" aria-live="polite" data-toast-region></div>
 </body>

@@ -9,6 +9,7 @@ import {
     allowedViews, apiBase, apiMode, can, canCustomizeAppearance, cases, categories, clearSession, content, documents, findSubMatter, readSession, state, subMattersFor, users, viewNames, writeSession,
 } from './store';
 import { logOutFirebase, signInWithGoogle } from '../lib/firebase';
+import { bindCheckout } from './checkout';
 
 function syncCaseFormSubMatters(matterId, selectedSubMatter = '') {
 	const subSelect = document.querySelector('[data-case-form-submatter]');
@@ -894,6 +895,18 @@ function boot(){
 	drawIcons();
 	bindLandingNav();
 	bindLandingStory();
+	bindCheckout({
+		onActivated: async ({ user, organization }) => {
+			state.user = user;
+			state.organization = organization;
+			showGate('app');
+			goHome();
+			paintChrome();
+			render();
+			await loadApiCollections();
+			toast(`Plan ${organization?.plan?.toUpperCase?.() || ''} activado correctamente.`);
+		},
+	});
 	state.settingsSection = document.documentElement.dataset.initialSettingsSection || 'profile';
 	restoreAppearancePreferences();
 	window.addEventListener('popstate', () => {

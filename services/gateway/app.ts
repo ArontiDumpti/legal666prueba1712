@@ -122,6 +122,8 @@ function selectTarget(req: Request, targets: { auth: URL; documents: URL; ai: UR
     const sub = p.slice('/api/v1'.length);
     if (
       sub.startsWith('/auth') ||
+      sub.startsWith('/billing') ||
+      sub.startsWith('/pagos') ||
       sub.startsWith('/organizacion') ||
       sub.startsWith('/organization') ||
       sub.startsWith('/usuarios') ||
