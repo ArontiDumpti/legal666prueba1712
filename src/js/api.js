@@ -121,10 +121,12 @@ function mapDocument(item) {
 
 function auditFilters() {
 	return {
-		actorId: state.auditActor,
-		resourceType: state.auditResource,
+		usuarioId: state.auditActor,
+		accion: state.auditAction,
+		tipoObjeto: state.auditResource,
+		expedienteId: state.auditCaseId,
 		from: state.auditFrom,
-		to: state.auditTo ? `${state.auditTo} 23:59:59` : '',
+		to: state.auditTo,
 	};
 }
 
@@ -174,7 +176,84 @@ export async function loadAuditPage() {
 	const payload = await request(`${paths.audit}?${listQuery('audit', auditFilters())}`);
 	state.activity = payload.data || [];
 	state.paging.audit = readPage(payload, state.paging.audit.page);
+	if (payload.filtersMeta) state.auditFiltersMeta = payload.filtersMeta;
+	if (payload.scope) state.auditScope = payload.scope;
 	render();
+}
+
+export async function askAuditAi(question) {
+	const cleaned = String(question || '').trim();
+	if (cleaned.length < 3) {
+		state.auditAiError = 'Escribe una pregunta de al menos 3 caracteres.';
+		render();
+		return;
+	}
+	state.auditAiQuestion = cleaned;
+	state.auditAiLoading = true;
+	state.auditAiError = '';
+	render();
+	try {
+		const payload = await request(paths.auditAiSummary, {
+			method: 'POST',
+			body: JSON.stringify({ question: cleaned }),
+		});
+		state.auditAiResult = payload?.data || null;
+		state.auditAiError = '';
+	} catch (error) {
+		state.auditAiError = error?.message || 'No se pudo generar el resumen de auditoría.';
+	} finally {
+		state.auditAiLoading = false;
+		render();
+	}
+}
+
+export async function downloadAuditExport(format = 'xlsx') {
+	if (apiMode === 'demo' || !readSession()?.accessToken || !canAudit()) return;
+	const params = new URLSearchParams({ format });
+	Object.entries(auditFilters()).forEach(([key, value]) => {
+		if (value !== undefined && value !== null && value !== '' && value !== 'all') params.set(key, value);
+	});
+	const response = await fetch(`${apiBase}${paths.auditExport}?${params.toString()}`, {
+		headers: apiHeaders({ Accept: format === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+	});
+	if (response.status === 401) { clearSession(); showAuth(true); return; }
+	if (!response.ok) throw new Error(await errorDetail(response));
+	const blob = await response.blob();
+	const dateStamp = new Date().toISOString().slice(0, 10);
+	const ext = format === 'pdf' ? 'pdf' : 'xlsx';
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = `auditoria-legalcloud-${dateStamp}.${ext}`;
+	document.body.appendChild(link);
+	link.click();
+	link.remove();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function triggerPeriodicAuditSummary(periodo = 'daily') {
+	if (apiMode === 'demo' || !readSession()?.accessToken) return;
+	state.auditPeriodicBusy = true;
+	render();
+	try {
+		const payload = await request(paths.auditPeriodicSummary, {
+			method: 'POST',
+			body: JSON.stringify({ periodo }),
+		});
+		state.auditPeriodicResult = payload?.data || null;
+		await refreshUnreadCount();
+		paintChrome();
+		toast(
+			periodo === 'weekly'
+				? 'Resumen semanal generado y enviado como notificación.'
+				: 'Resumen diario generado y enviado como notificación.',
+		);
+	} catch (error) {
+		toast(error?.message || 'No se pudo generar el resumen periódico.');
+	} finally {
+		state.auditPeriodicBusy = false;
+		render();
+	}
 }
 
 export async function loadNotificationPage() {
@@ -254,6 +333,8 @@ export async function loadApiCollections() {
 	if (auditResult.status === 'fulfilled') {
 		state.activity = auditResult.value.data || [];
 		state.paging.audit = readPage(auditResult.value, state.paging.audit.page);
+		if (auditResult.value.filtersMeta) state.auditFiltersMeta = auditResult.value.filtersMeta;
+		if (auditResult.value.scope) state.auditScope = auditResult.value.scope;
 	}
 	if (notificationResult.status === 'fulfilled') {
 		state.notifications = notificationResult.value.data || [];

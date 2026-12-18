@@ -1,4 +1,5 @@
 import { refreshAssistantPreview } from './assistant-preview';
+import { renderAuditScreen } from './audit-view';
 import { icon, drawIcons } from './icons';
 import { emphasize, escapeHtml, formatWhen, initials, pill, renderChatMarkdown } from './format';
 import {
@@ -42,9 +43,11 @@ export function renderLiveDashboard() {
 	const queued = Math.max(metrics.processing?.queued || 0, metrics.documents?.pendingOcr || 0);
 	const failed = metrics.processing?.failed || 0;
 	const allowed = new Set(allowedViews());
-	const activity = state.activity.length ? state.activity.map((event) => {
-		const actor = users.find((user) => user.id === event.actorId)?.name || 'Usuario';
-		return `<div class="activity-item"><span class="activity-marker">${icon('activity')}</span><div class="activity-copy"><p><strong>${escapeHtml(actor)}</strong> ${escapeHtml(event.action)}</p><small>${escapeHtml(formatWhen(event.occurredAt))}</small></div></div>`;
+	const activity = state.activity.length ? state.activity.slice(0, 6).map((event) => {
+		const actor = event.usuarioNombre || users.find((user) => user.id === (event.usuarioId || event.actorId))?.name || 'Usuario';
+		const actionLabel = event.accionLabel || event.accion || event.action || '';
+		const objectPart = event.objetoNombre ? ` · ${event.objetoNombre}` : '';
+		return `<div class="activity-item"><span class="activity-marker">${icon('activity')}</span><div class="activity-copy"><p><strong>${escapeHtml(actor)}</strong> · ${escapeHtml(actionLabel)}${escapeHtml(objectPart)}</p><small>${escapeHtml(formatWhen(event.fechaHora || event.occurredAt))}</small></div></div>`;
 	}).join('') : '<div class="empty-state">Todavía no hay actividad registrada.</div>';
 	const thirdKpi = can('documents.process')
 		? `<button class="kpi" type="button" data-nav="ocr"><div class="kpi-label">Extracción en cola<span class="kpi-icon coral">${icon('scan')}</span></div><div class="kpi-value">${String(queued).padStart(2, '0')}</div><div class="kpi-caption">${failed} con error · ver procesamiento</div></button>`
@@ -326,18 +329,7 @@ export function renderUsers() {
 	content().innerHTML = `${heading('Administración','Usuarios y roles','Controla quién accede a los expedientes de tu organización.', canManageUsers() ? `<button class="button button-primary" data-action="invite-user">${icon('users')}<span>Invitar usuario</span></button>` : '')}<section class="panel list-panel"><div class="table-wrap"><table class="data-table"><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th>${canManageUsers() ? '<th>Acciones</th>' : ''}</tr></thead><tbody>${users.map((user)=>`<tr><td><span class="owner-chip"><span class="owner-avatar">${user.initials}</span><span class="file-copy"><strong>${escapeHtml(user.name)}</strong><small>${escapeHtml(user.email)}</small></span></span></td><td>${roleSelect(user)}</td><td>${userStatus(user)}</td>${canManageUsers() ? `<td>${deleteUserButton(user)}</td>` : ''}</tr>`).join('')}</tbody></table></div></section>`;
 }
 export function renderAudit() {
-	if (apiMode !== 'demo') {
-		const actorOptions = users.map((user) => `<option value="${escapeHtml(user.id)}"${state.auditActor === user.id ? ' selected' : ''}>${escapeHtml(user.name)}</option>`).join('');
-		const resources = [['', 'Todos los recursos'], ['user', 'Usuarios'], ['case', 'Expedientes'], ['document', 'Documentos'], ['category', 'Categorías'], ['conversation', 'Consultas'], ['notification', 'Notificaciones']];
-		const rowsHtml = state.activity.length ? state.activity.map((event) => {
-			const actor = users.find((user) => user.id === event.actorId)?.name || 'Usuario';
-			const open = event.resourceType === 'case' && event.resourceId ? `<button class="button button-quiet" type="button" data-open-case="${escapeHtml(event.resourceId)}">Abrir</button>` : '';
-			return `<div class="activity-item"><span class="activity-marker">${icon('activity')}</span><div class="activity-copy"><p><strong>${escapeHtml(actor)}</strong> ${escapeHtml(event.action)}</p><small>${escapeHtml(event.resourceType || 'recurso')} · ${escapeHtml(formatWhen(event.occurredAt))}</small></div>${open}</div>`;
-		}).join('') : '<div class="empty-state">No hay eventos con esos filtros.</div>';
-		content().innerHTML = `${heading('Trazabilidad','Registro de auditoría','Historial de operaciones registradas en tu organización.')}<form class="list-toolbar" data-audit-filters><select name="actorId" aria-label="Filtrar por persona"><option value="">Todas las personas</option>${actorOptions}</select><select name="resourceType" aria-label="Filtrar por recurso">${resources.map(([value, label]) => `<option value="${value}"${state.auditResource === value ? ' selected' : ''}>${label}</option>`).join('')}</select><input name="from" type="date" aria-label="Desde" value="${escapeHtml(state.auditFrom || '')}"><input name="to" type="date" aria-label="Hasta" value="${escapeHtml(state.auditTo || '')}"><button class="button button-primary" type="submit">Filtrar</button></form><section class="panel"><div class="activity-list">${rowsHtml}</div>${listPager('audit')}</section>`;
-		return;
-	}
-	content().innerHTML = `${heading('Trazabilidad','Registro de auditoría','Historial de operaciones y consultas realizadas en la plataforma.')}<section class="panel"><div class="panel-heading"><div><h2>Actividad reciente</h2><p>Los eventos de auditoría son inmutables.</p></div></div><div class="activity-list"><div class="activity-item"><span class="activity-marker">${icon('upload')}</span><div class="activity-copy"><p><strong>Mariana García</strong> cargó Resolución 118/2024 — Requisitos de contratación</p><small>document.uploaded · EXP-2024-018 · 16 oct 2026, 10:42</small></div></div><div class="activity-item"><span class="activity-marker">${icon('sparkles')}</span><div class="activity-copy"><p><strong>Lucía Torres</strong> consultó: “¿Qué requisitos establece la resolución para contratar?”</p><small>assistant.query · 3 fuentes consultadas · 16 oct 2026, 10:06</small></div></div><div class="activity-item"><span class="activity-marker">${icon('check')}</span><div class="activity-copy"><p><strong>Diego Navarro</strong> cambió el estado de un expediente a En revisión</p><small>case.status_changed · EXP-2024-011 · 16 oct 2026, 09:18</small></div></div></div></section>`;
+	renderAuditScreen({ heading, listPager });
 }
 function caseIsActive(status) {
 	return !['closed', 'archived'].includes(status);
@@ -399,7 +391,13 @@ export function renderOcr() {
 }
 export function renderNotifications() {
 	const unread = state.notifications.some((item) => !item.readAt) || state.paging?.notifications?.total > 0 && state.notificationUnread;
-	const jump = (item) => item.resourceType === 'case' && item.resourceId ? `<button class="button button-quiet" type="button" data-open-case="${escapeHtml(item.resourceId)}">Abrir expediente</button>` : item.resourceType === 'document' && item.resourceId ? `<button class="button button-quiet" type="button" data-search-open="${escapeHtml(item.resourceId)}">Abrir documento</button>` : '';
+	const jump = (item) => item.resourceType === 'case' && item.resourceId
+		? `<button class="button button-quiet" type="button" data-open-case="${escapeHtml(item.resourceId)}">Abrir expediente</button>`
+		: item.resourceType === 'document' && item.resourceId
+			? `<button class="button button-quiet" type="button" data-search-open="${escapeHtml(item.resourceId)}">Abrir documento</button>`
+			: item.resourceType === 'audit'
+				? '<button class="button button-quiet" type="button" data-nav="audit">Abrir auditoría</button>'
+				: '';
 	const items = state.notifications.length ? state.notifications.map((item) => `<div class="activity-item${item.readAt ? ' is-read' : ''}"><span class="activity-marker">${icon('scan')}</span><div class="activity-copy"><p><strong>${escapeHtml(item.title)}</strong></p><small>${escapeHtml(item.body || '')} · ${escapeHtml(formatWhen(item.createdAt))}</small></div><span class="version-actions">${jump(item)}${item.readAt ? '<span class="status-pill open">Leída</span>' : `<button class="button button-quiet" type="button" data-notification-read="${escapeHtml(item.id)}">Marcar leída</button>`}</span></div>`).join('') : '<div class="empty-state">No hay notificaciones.</div>';
 	const actions = `<button class="button ${state.notificationUnread ? 'button-primary' : 'button-quiet'}" type="button" data-notifications-unread="${state.notificationUnread ? '0' : '1'}">${state.notificationUnread ? 'Ver todas' : 'Solo no leídas'}</button>${unread ? '<button class="button button-quiet" type="button" data-notifications-read-all>Marcar todas</button>' : ''}`;
 	content().innerHTML = `${heading('Actividad','Notificaciones','Avisos de tu usuario. Puedes abrir el expediente o el documento cuando el aviso lo indica.', actions)}<section class="panel"><div class="activity-list">${items}</div>${listPager('notifications')}</section>`;

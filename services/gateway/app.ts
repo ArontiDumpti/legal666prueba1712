@@ -121,6 +121,14 @@ function selectTarget(req: Request, targets: { auth: URL; documents: URL; ai: UR
   if (p.startsWith('/api/v1/')) {
     const sub = p.slice('/api/v1'.length);
     if (
+      sub.startsWith('/auditoria/resumen-ia') ||
+      sub.startsWith('/audit/ai-summary') ||
+      sub.startsWith('/conversaciones') ||
+      sub.startsWith('/conversations')
+    ) {
+      return { url: targets.ai, name: 'ai-service' };
+    }
+    if (
       sub.startsWith('/auth') ||
       sub.startsWith('/billing') ||
       sub.startsWith('/pagos') ||
@@ -132,9 +140,6 @@ function selectTarget(req: Request, targets: { auth: URL; documents: URL; ai: UR
       sub.startsWith('/audit-events')
     ) {
       return { url: targets.auth, name: 'auth-service' };
-    }
-    if (sub.startsWith('/conversaciones') || sub.startsWith('/conversations')) {
-      return { url: targets.ai, name: 'ai-service' };
     }
     return { url: targets.documents, name: 'documents-service' };
   }

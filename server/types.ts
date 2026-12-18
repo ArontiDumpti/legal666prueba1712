@@ -239,6 +239,8 @@ export interface NotificationRecord {
   createdAt: string;
 }
 
+export type AuditObjectType = 'expediente' | 'documento' | 'usuario' | 'consulta_ia' | 'sesion';
+
 export interface AuditEventRecord {
   id: string;
   organizationId: string;
@@ -249,6 +251,21 @@ export interface AuditEventRecord {
   changes: Record<string, unknown> | null;
   ipAddress: string | null;
   occurredAt: string;
+}
+
+export interface AuditLogRecord {
+  id: number;
+  fechaHora: string;
+  usuarioId: string | null;
+  usuarioNombre: string;
+  rol: string;
+  accion: string;
+  tipoObjeto: AuditObjectType;
+  objetoId: string | null;
+  objetoNombre: string | null;
+  detalle: Record<string, unknown> | null;
+  ip: string | null;
+  workspaceId: string;
 }
 
 export interface SearchHistoryRecord {

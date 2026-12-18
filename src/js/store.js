@@ -352,9 +352,20 @@ export const state = {
     searchMode: 'hybrid',
     searchCaseId: '',
     auditActor: '',
+    auditAction: '',
     auditResource: '',
+    auditCaseId: '',
     auditFrom: '',
     auditTo: '',
+    auditFiltersMeta: { users: [], cases: [], actions: [] },
+    auditScope: null,
+    auditAiQuestion: '',
+    auditAiLoading: false,
+    auditAiError: '',
+    auditAiResult: null,
+    auditPeriodicBusy: false,
+    auditPeriodicResult: null,
+    auditExpandedIds: {},
     notificationUnread: false,
     unreadCount: 0,
     paging: {
@@ -390,7 +401,7 @@ export function clearSession() {
 
 const permissionsByRole = {
     administrator: ['users.manage', 'cases.read', 'cases.write', 'documents.read', 'documents.write', 'documents.process', 'categories.read', 'categories.manage', 'search.use', 'assistant.use', 'audit.read', 'notifications.read'],
-    records_manager: ['cases.read', 'cases.write', 'documents.read', 'documents.write', 'documents.process', 'categories.read', 'search.use', 'assistant.use', 'notifications.read'],
+    records_manager: ['cases.read', 'cases.write', 'documents.read', 'documents.write', 'documents.process', 'categories.read', 'search.use', 'assistant.use', 'audit.read', 'notifications.read'],
     analyst: ['cases.read', 'cases.write', 'documents.read', 'documents.write', 'documents.process', 'categories.read', 'search.use', 'assistant.use', 'notifications.read'],
     consultant: ['cases.read', 'documents.read', 'categories.read', 'search.use', 'assistant.use', 'notifications.read'],
 };
@@ -402,7 +413,7 @@ const demoPermissions = [
 
 const freePlanPermissions = new Set([
     'users.manage', 'cases.read', 'cases.write', 'documents.read', 'documents.write',
-    'categories.read', 'categories.manage', 'notifications.read',
+    'categories.read', 'categories.manage', 'audit.read', 'notifications.read',
 ]);
 
 export function isAdmin() {
@@ -432,7 +443,9 @@ export function canWrite() {
 }
 
 export function canAudit() {
-    return isAdmin() && can('audit.read');
+    if (apiMode === 'demo') return true;
+    const role = state.user?.role;
+    return (role === 'administrator' || role === 'records_manager') && can('audit.read');
 }
 
 export function canManageUsers() {
@@ -449,6 +462,6 @@ export function allowedViews() {
     if (can('notifications.read')) views.push('notifications');
     if (isAdmin() && can('users.manage')) views.push('users');
     if (isAdmin() && can('categories.manage')) views.push('categories');
-    if (isAdmin() && can('audit.read')) views.push('audit');
+    if (canAudit()) views.push('audit');
     return views;
 }

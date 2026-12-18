@@ -11,9 +11,9 @@ import {
   getUserByEmailPg,
   getUserByIdPg,
   isEmailTakenPg,
-  listAuditEventsPg,
+  listCasesPg,
   listUsersByOrgPg,
-  recordAuditPg,
+  queryAuditLogPg,
   revokeAllOrgTokensPg,
   revokeAllUserTokensPg,
   revokeTokenPg,
@@ -21,6 +21,7 @@ import {
   updateUserPg,
   upsertFirebaseUserPg,
 } from '../../src/db/repository.ts';
+import { ensureAuditLogImmutabilityAndMigratePg } from '../../src/db/audit-migration.ts';
 import {
   PLANS,
   VALID_ORG_ICONS,
@@ -31,12 +32,23 @@ import {
   normalizeEmail,
   paginate,
   randomToken,
-  serializeAuditEvent,
   serializeOrganization,
   serializeUser,
   verifyPassword,
 } from '../../server/store.ts';
-import type { OrganizationIcon, RoleId } from '../../server/types.ts';
+import type { AuditObjectType, OrganizationIcon, RoleId } from '../../server/types.ts';
+import {
+  AUDIT_ACTION_LABELS,
+  createAuditMiddleware,
+  generatePeriodicSummaryForWorkspacePg,
+  rejectAuditMutation,
+  requireAuditAccessPg,
+  serializeAuditLogRecord,
+  startPeriodicAuditSummaryScheduler,
+  type AuditAuthedRequest,
+  type PeriodicSummaryPeriod,
+} from '../shared/audit.ts';
+import { buildAuditExcelXlsx, buildAuditReportPdf } from '../shared/audit-export.ts';
 import {
   extractBearerToken,
   requireAuthPg,
@@ -60,6 +72,14 @@ export function createAuthServiceApp(): express.Express {
   app.use(cookieParser());
   app.use(express.json({ limit: '4mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+  app.use(createAuditMiddleware());
+
+  if (process.env.NODE_ENV !== 'test') {
+    ensureAuditLogImmutabilityAndMigratePg().catch((err) => {
+      console.warn('[auth-service] Audit migration skipped:', err instanceof Error ? err.message : err);
+    });
+    startPeriodicAuditSummaryScheduler();
+  }
 
   app.get('/health', (_req, res) => {
     res.json({ ok: true, service: 'auth-service', database: 'postgresql' });
@@ -114,14 +134,16 @@ export function createAuthServiceApp(): express.Express {
       status: 'active',
     });
 
-    await recordAuditPg({
-      organizationId: org.id,
-      actorId: user.id,
-      action: 'organization.registered',
-      resourceType: 'organization',
-      resourceId: org.id,
-      changes: { plan: org.plan },
-      ipAddress: req.ip ?? null,
+    await (req as AuditAuthedRequest).recordAudit?.({
+      workspaceId: org.id,
+      usuarioId: user.id,
+      usuarioNombre: user.name,
+      rol: user.role,
+      accion: 'organizacion.registrada',
+      tipoObjeto: 'usuario',
+      objetoId: org.id,
+      objetoNombre: org.name,
+      detalle: { plan: org.plan, email: user.email },
     });
 
     res.status(201).json({ data: serializeUser(user, org) });
@@ -261,22 +283,24 @@ export function createAuthServiceApp(): express.Express {
       }
       const previousPlan = existingAuth.organization.plan;
       const updatedOrg = await updateOrganizationPg(existingAuth.organization.id, { plan: planKey });
-      await recordAuditPg({
-        organizationId: existingAuth.organization.id,
-        actorId: existingAuth.user.id,
-        action: 'billing.checkout_completed',
-        resourceType: 'organization',
-        resourceId: existingAuth.organization.id,
-        changes: {
-          from: previousPlan,
-          to: planKey,
+      await (req as AuditAuthedRequest).recordAudit?.({
+        workspaceId: existingAuth.organization.id,
+        usuarioId: existingAuth.user.id,
+        usuarioNombre: existingAuth.user.name,
+        rol: existingAuth.user.role,
+        accion: 'organizacion.plan_actualizado',
+        tipoObjeto: 'usuario',
+        objetoId: existingAuth.organization.id,
+        objetoNombre: existingAuth.organization.name,
+        detalle: {
+          planAnterior: previousPlan,
+          planNuevo: planKey,
           billingCycle,
           amountUsd,
           paymentMethod: paymentSummary,
           transactionRef,
           taxId: taxId || null,
         },
-        ipAddress: req.ip ?? null,
       });
 
       const finalOrg = updatedOrg ?? { ...existingAuth.organization, plan: planKey };
@@ -343,13 +367,16 @@ export function createAuthServiceApp(): express.Express {
     const rawToken = randomToken(32);
     await createAccessTokenPg(user, rawToken, ACCESS_TOKEN_TTL_MS);
 
-    await recordAuditPg({
-      organizationId: org.id,
-      actorId: user.id,
-      action: 'billing.checkout_completed',
-      resourceType: 'organization',
-      resourceId: org.id,
-      changes: {
+    await (req as AuditAuthedRequest).recordAudit?.({
+      workspaceId: org.id,
+      usuarioId: user.id,
+      usuarioNombre: user.name,
+      rol: user.role,
+      accion: 'organizacion.plan_actualizado',
+      tipoObjeto: 'usuario',
+      objetoId: org.id,
+      objetoNombre: org.name,
+      detalle: {
         plan: org.plan,
         billingCycle,
         amountUsd,
@@ -357,7 +384,6 @@ export function createAuthServiceApp(): express.Express {
         transactionRef,
         taxId: taxId || null,
       },
-      ipAddress: req.ip ?? null,
     });
 
     res.status(201).json({
@@ -419,15 +445,50 @@ export function createAuthServiceApp(): express.Express {
 
     const user = await getUserByEmailPg(email);
     if (!user || !user.passwordHash) {
+      if (user) {
+        await (req as AuditAuthedRequest).recordAudit?.({
+          workspaceId: user.organizationId,
+          usuarioId: user.id,
+          usuarioNombre: user.name,
+          rol: user.role,
+          accion: 'sesion.inicio_fallido',
+          tipoObjeto: 'sesion',
+          objetoId: user.id,
+          objetoNombre: user.email,
+          detalle: { correo: email, motivo: 'Cuenta sin acceso por contraseña' },
+        });
+      }
       res.status(401).json({ message: 'Correo o contraseña incorrectos.' });
       return;
     }
     const ok = await verifyPassword(password, user.passwordHash);
     if (!ok) {
+      await (req as AuditAuthedRequest).recordAudit?.({
+        workspaceId: user.organizationId,
+        usuarioId: user.id,
+        usuarioNombre: user.name,
+        rol: user.role,
+        accion: 'sesion.inicio_fallido',
+        tipoObjeto: 'sesion',
+        objetoId: user.id,
+        objetoNombre: user.email,
+        detalle: { correo: email, motivo: 'Contraseña incorrecta' },
+      });
       res.status(401).json({ message: 'Correo o contraseña incorrectos.' });
       return;
     }
     if (user.status !== 'active') {
+      await (req as AuditAuthedRequest).recordAudit?.({
+        workspaceId: user.organizationId,
+        usuarioId: user.id,
+        usuarioNombre: user.name,
+        rol: user.role,
+        accion: 'sesion.inicio_fallido',
+        tipoObjeto: 'sesion',
+        objetoId: user.id,
+        objetoNombre: user.email,
+        detalle: { correo: email, motivo: 'Cuenta suspendida' },
+      });
       res.status(403).json({ message: 'Tu cuenta se encuentra suspendida. Contacta al administrador.' });
       return;
     }
@@ -435,6 +496,19 @@ export function createAuthServiceApp(): express.Express {
     const { getOrganizationByIdPg } = await import('../../src/db/repository.ts');
     const org = await getOrganizationByIdPg(user.organizationId);
     if (!org || org.status !== 'active') {
+      if (org) {
+        await (req as AuditAuthedRequest).recordAudit?.({
+          workspaceId: org.id,
+          usuarioId: user.id,
+          usuarioNombre: user.name,
+          rol: user.role,
+          accion: 'sesion.inicio_fallido',
+          tipoObjeto: 'sesion',
+          objetoId: user.id,
+          objetoNombre: user.email,
+          detalle: { correo: email, motivo: 'Espacio de trabajo suspendido' },
+        });
+      }
       res.status(403).json({ message: 'El espacio de trabajo se encuentra suspendido.' });
       return;
     }
@@ -442,13 +516,16 @@ export function createAuthServiceApp(): express.Express {
     const rawToken = randomToken(32);
     const tokenRecord = await createAccessTokenPg(user, rawToken, ACCESS_TOKEN_TTL_MS);
 
-    await recordAuditPg({
-      organizationId: org.id,
-      actorId: user.id,
-      action: 'auth.login',
-      resourceType: 'user',
-      resourceId: user.id,
-      ipAddress: req.ip ?? null,
+    await (req as AuditAuthedRequest).recordAudit?.({
+      workspaceId: org.id,
+      usuarioId: user.id,
+      usuarioNombre: user.name,
+      rol: user.role,
+      accion: 'sesion.inicio',
+      tipoObjeto: 'sesion',
+      objetoId: user.id,
+      objetoNombre: user.email,
+      detalle: { metodo: 'password', correo: user.email },
     });
 
     res.json({
@@ -496,10 +573,32 @@ export function createAuthServiceApp(): express.Express {
     });
 
     if (user.status !== 'active') {
+      await (req as AuditAuthedRequest).recordAudit?.({
+        workspaceId: organization.id,
+        usuarioId: user.id,
+        usuarioNombre: user.name,
+        rol: user.role,
+        accion: 'sesion.inicio_fallido',
+        tipoObjeto: 'sesion',
+        objetoId: user.id,
+        objetoNombre: user.email,
+        detalle: { metodo: 'google', correo: user.email, motivo: 'Cuenta suspendida' },
+      });
       res.status(403).json({ message: 'Tu cuenta se encuentra suspendida. Contacta al administrador.' });
       return;
     }
     if (organization.status !== 'active') {
+      await (req as AuditAuthedRequest).recordAudit?.({
+        workspaceId: organization.id,
+        usuarioId: user.id,
+        usuarioNombre: user.name,
+        rol: user.role,
+        accion: 'sesion.inicio_fallido',
+        tipoObjeto: 'sesion',
+        objetoId: user.id,
+        objetoNombre: user.email,
+        detalle: { metodo: 'google', correo: user.email, motivo: 'Espacio suspendido' },
+      });
       res.status(403).json({ message: 'El espacio de trabajo se encuentra suspendido.' });
       return;
     }
@@ -507,13 +606,16 @@ export function createAuthServiceApp(): express.Express {
     const rawToken = randomToken(32);
     const tokenRecord = await createAccessTokenPg(user, rawToken, ACCESS_TOKEN_TTL_MS);
 
-    await recordAuditPg({
-      organizationId: organization.id,
-      actorId: user.id,
-      action: isNew ? 'organization.registered_google' : 'auth.login_google',
-      resourceType: 'user',
-      resourceId: user.id,
-      ipAddress: req.ip ?? null,
+    await (req as AuditAuthedRequest).recordAudit?.({
+      workspaceId: organization.id,
+      usuarioId: user.id,
+      usuarioNombre: user.name,
+      rol: user.role,
+      accion: 'sesion.inicio_google',
+      tipoObjeto: 'sesion',
+      objetoId: user.id,
+      objetoNombre: user.email,
+      detalle: { metodo: 'google', cuentaNueva: isNew },
     });
 
     res.json({
@@ -541,9 +643,17 @@ export function createAuthServiceApp(): express.Express {
   api.get('/auth/yo', handleMe);
   api.get('/auth/me', handleMe);
 
-  const handleLogout = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    await revokeTokenPg(req.auth!.tokenHash);
+  const handleLogout = asyncHandler(async (req: AuditAuthedRequest, res: Response) => {
+    const auth = req.auth!;
+    await revokeTokenPg(auth.tokenHash);
     clearSuperAdminCookie(req, res);
+    await req.recordAudit?.({
+      accion: 'sesion.cierre',
+      tipoObjeto: 'sesion',
+      objetoId: auth.user.id,
+      objetoNombre: auth.user.email,
+      detalle: { correo: auth.user.email },
+    });
     res.status(204).end();
   });
   api.post('/auth/cerrar-sesion', handleLogout);
@@ -579,29 +689,26 @@ export function createAuthServiceApp(): express.Express {
     }
 
     const updated = (await updateOrganizationPg(org.id, patch)) ?? org;
-    await recordAuditPg({
-      organizationId: org.id,
-      actorId: auth.user.id,
-      action: 'organization.updated',
-      resourceType: 'organization',
-      resourceId: org.id,
-      changes,
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'organizacion.actualizada',
+      tipoObjeto: 'usuario',
+      objetoId: org.id,
+      objetoNombre: updated.name,
+      detalle: changes,
+    };
     res.json({ data: serializeOrganization(updated, true) });
   });
   const deactivateOrg = asyncHandler(async (req: AuthedRequest, res: Response) => {
     const auth = req.auth!;
     const updated = (await updateOrganizationPg(auth.organization.id, { status: 'suspended' })) ?? auth.organization;
     await revokeAllOrgTokensPg(auth.organization.id);
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'organization.deactivated',
-      resourceType: 'organization',
-      resourceId: auth.organization.id,
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'organizacion.desactivada',
+      tipoObjeto: 'usuario',
+      objetoId: auth.organization.id,
+      objetoNombre: auth.organization.name,
+      detalle: { status: 'suspended' },
+    };
     res.json({ data: serializeOrganization(updated, true) });
   });
   api.get('/organizacion', getOrg);
@@ -664,15 +771,13 @@ export function createAuthServiceApp(): express.Express {
       status: 'active',
     });
 
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'user.created',
-      resourceType: 'user',
-      resourceId: user.id,
-      changes: { role: user.role, email: user.email },
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'usuario.creado',
+      tipoObjeto: 'usuario',
+      objetoId: user.id,
+      objetoNombre: `${user.name} (${user.email})`,
+      detalle: { rol: user.role, email: user.email },
+    };
 
     res.status(201).json({ data: serializeUser(user, auth.organization) });
   });
@@ -697,15 +802,13 @@ export function createAuthServiceApp(): express.Express {
     const previous = target.role;
     const updated = (await updateUserPg(target.id, { role: nextRole })) ?? target;
 
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'user.role_updated',
-      resourceType: 'user',
-      resourceId: target.id,
-      changes: { from: previous, to: nextRole },
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'usuario.rol_cambiado',
+      tipoObjeto: 'usuario',
+      objetoId: target.id,
+      objetoNombre: `${target.name} (${target.email})`,
+      detalle: { rolAnterior: previous, rolNuevo: nextRole, email: target.email },
+    };
 
     res.json({ data: serializeUser(updated, auth.organization) });
   });
@@ -723,14 +826,13 @@ export function createAuthServiceApp(): express.Express {
     }
     const updated = (await updateUserPg(target.id, { status: 'suspended' })) ?? target;
     await revokeAllUserTokensPg(target.id);
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'user.suspended',
-      resourceType: 'user',
-      resourceId: target.id,
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'usuario.suspendido',
+      tipoObjeto: 'usuario',
+      objetoId: target.id,
+      objetoNombre: `${target.name} (${target.email})`,
+      detalle: { email: target.email, rol: target.role },
+    };
     res.json({ data: serializeUser(updated, auth.organization) });
   });
 
@@ -748,14 +850,13 @@ export function createAuthServiceApp(): express.Express {
       return;
     }
     const updated = (await updateUserPg(target.id, { status: 'active' })) ?? target;
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'user.reactivated',
-      resourceType: 'user',
-      resourceId: target.id,
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'usuario.reactivado',
+      tipoObjeto: 'usuario',
+      objetoId: target.id,
+      objetoNombre: `${target.name} (${target.email})`,
+      detalle: { email: target.email, rol: target.role },
+    };
     res.json({ data: serializeUser(updated, auth.organization) });
   });
 
@@ -771,34 +872,177 @@ export function createAuthServiceApp(): express.Express {
     api.delete(`${base}/:id`, requirePermissionPg('users.manage'), suspendUser);
   }
 
-  // ---- Audit (Admin-only) ----
-  const listAudit = asyncHandler(async (req: AuthedRequest, res: Response) => {
-    const auth = req.auth!;
-    const actorId = String(req.query.actorId ?? '').trim();
-    const resourceType = String(req.query.resourceType ?? '').trim();
-    const action = String(req.query.action ?? '').trim();
-    const fromTs = parseFilterDate(req.query.from);
-    const toTs = parseFilterDate(req.query.to);
+  // ---- Audit (Read-only, Workspace-isolated, Admin + Records Manager scoped) ----
+  const parseAuditQueryParams = (req: AuditAuthedRequest) => {
+    const usuarioId = String(req.query.usuarioId ?? req.query.actorId ?? '').trim();
+    const accion = String(req.query.accion ?? req.query.action ?? '').trim();
+    const rawTipo = String(req.query.tipoObjeto ?? req.query.resourceType ?? '').trim();
+    const validTipos = new Set<AuditObjectType>(['expediente', 'documento', 'usuario', 'consulta_ia', 'sesion']);
+    const tipoObjeto: AuditObjectType | '' = validTipos.has(rawTipo as AuditObjectType)
+      ? (rawTipo as AuditObjectType)
+      : '';
+    const expedienteId = String(req.query.expedienteId ?? req.query.caseId ?? '').trim();
+    const search = String(req.query.search ?? '').trim();
+    const fromTs = parseFilterDate(req.query.from ?? req.query.desde);
+    const toRaw = String(req.query.to ?? req.query.hasta ?? '').trim();
+    let toDate: Date | null = null;
+    if (toRaw) {
+      const parsed = parseFilterDate(toRaw);
+      if (parsed !== null) {
+        // Include full end day when user sends YYYY-MM-DD
+        toDate = /^\d{4}-\d{2}-\d{2}$/.test(toRaw)
+          ? new Date(parsed + 24 * 60 * 60 * 1000 - 1)
+          : new Date(parsed);
+      }
+    }
+    const page = Number.parseInt(String(req.query.page ?? '1'), 10) || 1;
+    const perPage = Number.parseInt(String(req.query.perPage ?? '20'), 10) || 20;
 
-    const events = await listAuditEventsPg(auth.organization.id, 1000);
-    const items = events
-      .filter((event) => {
-        if (actorId && event.actorId !== actorId) return false;
-        if (resourceType && event.resourceType !== resourceType) return false;
-        if (action && event.action !== action) return false;
-        if (fromTs !== null || toTs !== null) {
-          const ts = Date.parse(event.occurredAt);
-          if (fromTs !== null && ts < fromTs) return false;
-          if (toTs !== null && ts > toTs) return false;
+    return {
+      usuarioId: usuarioId || undefined,
+      accion: accion || undefined,
+      tipoObjeto,
+      expedienteId: expedienteId || undefined,
+      search: search || undefined,
+      from: fromTs !== null ? new Date(fromTs) : null,
+      to: toDate,
+      page,
+      perPage,
+    };
+  };
+
+  const listAudit = asyncHandler(async (req: AuditAuthedRequest, res: Response) => {
+    const auth = req.auth!;
+    const allowedTypes = req.allowedAuditTypes ?? [];
+    const filters = parseAuditQueryParams(req);
+
+    const [result, orgUsers, orgCases] = await Promise.all([
+      queryAuditLogPg({
+        workspaceId: auth.organization.id,
+        allowedTypes,
+        ...filters,
+      }),
+      listUsersByOrgPg(auth.organization.id),
+      listCasesPg(auth.organization.id),
+    ]);
+
+    const allowedActionOptions = Object.entries(AUDIT_ACTION_LABELS)
+      .filter(([code]) => {
+        if (code.includes('_') && !code.startsWith('sesion.') && !code.startsWith('expediente.') && !code.startsWith('documento.') && !code.startsWith('consulta_ia.') && !code.startsWith('usuario.') && !code.startsWith('organizacion.') && !code.startsWith('categoria.')) {
+          return false; // Hide legacy alias duplicates from dropdown
         }
+        if (code.startsWith('auth.') || code.startsWith('case.') || code.startsWith('document.') || code.startsWith('assistant.') || code.startsWith('user.') || code.startsWith('organization.') || code.startsWith('billing.')) {
+          return false;
+        }
+        if (code.startsWith('sesion.') && !allowedTypes.includes('sesion')) return false;
+        if ((code.startsWith('usuario.') || code.startsWith('organizacion.')) && !allowedTypes.includes('usuario')) return false;
         return true;
       })
-      .map(serializeAuditEvent);
+      .map(([value, label]) => ({ value, label }));
 
-    res.json(paginate(items, req.query.page, req.query.perPage));
+    res.json({
+      data: result.data.map(serializeAuditLogRecord),
+      meta: {
+        currentPage: result.page,
+        perPage: result.perPage,
+        total: result.total,
+        lastPage: result.lastPage,
+      },
+      scope: {
+        role: auth.user.role,
+        allowedTypes,
+      },
+      filtersMeta: {
+        users: orgUsers.map((u) => ({ id: u.id, name: u.name, role: u.role })),
+        cases: orgCases.map((c) => ({ id: c.id, reference: c.reference, title: c.title })),
+        actions: allowedActionOptions,
+      },
+    });
   });
-  api.get('/audit-events', requirePermissionPg('audit.read'), listAudit);
-  api.get('/auditoria', requirePermissionPg('audit.read'), listAudit);
+
+  const exportAudit = asyncHandler(async (req: AuditAuthedRequest, res: Response) => {
+    const auth = req.auth!;
+    const allowedTypes = req.allowedAuditTypes ?? [];
+    const format = String(req.query.format ?? 'xlsx').trim().toLowerCase();
+    const filters = parseAuditQueryParams(req);
+
+    const result = await queryAuditLogPg({
+      workspaceId: auth.organization.id,
+      allowedTypes,
+      ...filters,
+      page: 1,
+      perPage: 200,
+    });
+
+    const dateStamp = new Date().toISOString().slice(0, 10);
+
+    if (format === 'pdf') {
+      const filterBits: string[] = [];
+      if (filters.from) filterBits.push(`Desde ${filters.from.toISOString().slice(0, 10)}`);
+      if (filters.to) filterBits.push(`Hasta ${filters.to.toISOString().slice(0, 10)}`);
+      if (filters.accion) filterBits.push(`Acción: ${AUDIT_ACTION_LABELS[filters.accion] || filters.accion}`);
+      if (filters.tipoObjeto) filterBits.push(`Tipo: ${filters.tipoObjeto}`);
+      if (filters.expedienteId) filterBits.push(`Expediente filtrado`);
+
+      const pdfBuffer = buildAuditReportPdf({
+        workspaceName: auth.organization.name,
+        generatedBy: auth.user.name,
+        filterSummary: filterBits.join(' | ') || 'Todos los eventos permitidos',
+        events: result.data,
+      });
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="auditoria-legalcloud-${dateStamp}.pdf"`);
+      res.setHeader('Content-Length', String(pdfBuffer.length));
+      res.send(pdfBuffer);
+      return;
+    }
+
+    const xlsxBuffer = buildAuditExcelXlsx({
+      workspaceName: auth.organization.name,
+      events: result.data,
+    });
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="auditoria-legalcloud-${dateStamp}.xlsx"`);
+    res.setHeader('Content-Length', String(xlsxBuffer.length));
+    res.send(xlsxBuffer);
+  });
+
+  const triggerPeriodicSummary = asyncHandler(async (req: AuditAuthedRequest, res: Response) => {
+    const auth = req.auth!;
+    if (auth.user.role !== 'administrator') {
+      res.status(403).json({ message: 'Solo los administradores pueden generar resúmenes periódicos del espacio.' });
+      return;
+    }
+    const rawPeriod = String(req.body?.periodo ?? req.body?.period ?? 'daily').trim().toLowerCase();
+    const periodo: PeriodicSummaryPeriod = rawPeriod === 'weekly' || rawPeriod === 'semanal' ? 'weekly' : 'daily';
+
+    const { summary, notifiedAdmins } = await generatePeriodicSummaryForWorkspacePg({
+      workspaceId: auth.organization.id,
+      periodo,
+      skipIfAlreadySent: false,
+    });
+
+    res.status(201).json({
+      data: summary,
+      notifiedAdmins,
+    });
+  });
+
+  api.get('/audit-events', requireAuditAccessPg, listAudit);
+  api.get('/auditoria', requireAuditAccessPg, listAudit);
+  api.get('/auditoria/exportar', requireAuditAccessPg, exportAudit);
+  api.get('/audit/export', requireAuditAccessPg, exportAudit);
+  api.post('/auditoria/resumen-periodico', requireAuditAccessPg, triggerPeriodicSummary);
+  api.post('/audit/periodic-summary', requireAuditAccessPg, triggerPeriodicSummary);
+
+  // Explicit read-only immutability enforcement at API layer
+  for (const auditPath of ['/auditoria', '/auditoria/:id', '/audit-events', '/audit-events/:id']) {
+    api.put(auditPath, rejectAuditMutation);
+    api.patch(auditPath, rejectAuditMutation);
+    api.delete(auditPath, rejectAuditMutation);
+  }
 
   app.use('/api/v1', api);
 
@@ -823,14 +1067,13 @@ export function createAuthServiceApp(): express.Express {
         return;
       }
       const updated = (await updateUserPg(auth.user.id, { name, email })) ?? auth.user;
-      await recordAuditPg({
-        organizationId: auth.organization.id,
-        actorId: auth.user.id,
-        action: 'profile.updated',
-        resourceType: 'user',
-        resourceId: auth.user.id,
-        ipAddress: req.ip ?? null,
-      });
+      res.locals.audit = {
+        accion: 'usuario.perfil_actualizado',
+        tipoObjeto: 'usuario',
+        objetoId: auth.user.id,
+        objetoNombre: updated.name,
+        detalle: { emailAnterior: auth.user.email, emailNuevo: updated.email },
+      };
       const serialized = {
         ...serializeUser(updated, auth.organization),
         permissions: computePermissions(updated.role, auth.organization.plan),
@@ -846,14 +1089,13 @@ export function createAuthServiceApp(): express.Express {
       const auth = req.auth!;
       await updateUserPg(auth.user.id, { status: 'suspended' });
       await revokeAllUserTokensPg(auth.user.id);
-      await recordAuditPg({
-        organizationId: auth.organization.id,
-        actorId: auth.user.id,
-        action: 'profile.suspended',
-        resourceType: 'user',
-        resourceId: auth.user.id,
-        ipAddress: req.ip ?? null,
-      });
+      res.locals.audit = {
+        accion: 'usuario.suspendido',
+        tipoObjeto: 'usuario',
+        objetoId: auth.user.id,
+        objetoNombre: `${auth.user.name} (${auth.user.email})`,
+        detalle: { autosuspension: true },
+      };
       res.status(204).end();
     }),
   );
@@ -885,14 +1127,13 @@ export function createAuthServiceApp(): express.Express {
 
       const passwordHash = await hashPassword(nextPassword);
       await updateUserPg(auth.user.id, { passwordHash });
-      await recordAuditPg({
-        organizationId: auth.organization.id,
-        actorId: auth.user.id,
-        action: 'profile.password_changed',
-        resourceType: 'user',
-        resourceId: auth.user.id,
-        ipAddress: req.ip ?? null,
-      });
+      res.locals.audit = {
+        accion: 'usuario.contrasena_cambiada',
+        tipoObjeto: 'usuario',
+        objetoId: auth.user.id,
+        objetoNombre: `${auth.user.name} (${auth.user.email})`,
+        detalle: { cambioContrasena: true },
+      };
       res.json({ ok: true });
     }),
   );

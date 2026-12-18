@@ -44,12 +44,12 @@ import {
   listSearchHistoryPg,
   markAllNotificationsReadPg,
   markNotificationReadPg,
-  recordAuditPg,
   updateCasePg,
   updateCategoryPg,
   updateDocumentPg,
   updateDocumentVersionTextPg,
 } from '../../src/db/repository.ts';
+import { createAuditMiddleware } from '../shared/audit.ts';
 import { requireAuthPg, requirePermissionPg, type AuthedRequest } from '../shared/auth.ts';
 import { asyncHandler, searchDocumentsStateless, serviceErrorHandler } from '../shared/helpers.ts';
 
@@ -161,6 +161,7 @@ export function createDocumentsServiceApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '4mb' }));
+  app.use(createAuditMiddleware());
 
   app.get('/health', (_req, res) => {
     res.json({ ok: true, service: 'documents-service', database: 'postgresql' });
@@ -197,15 +198,13 @@ export function createDocumentsServiceApp(): express.Express {
       return;
     }
     const category = await createCategoryPg({ organizationId: auth.organization.id, name, description, color });
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'category.created',
-      resourceType: 'category',
-      resourceId: category.id,
-      changes: { name: category.name },
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'categoria.creada',
+      tipoObjeto: 'documento',
+      objetoId: category.id,
+      objetoNombre: category.name,
+      detalle: { nombre: category.name, color: category.color },
+    };
     res.status(201).json({ data: serializeCategory(category) });
   });
 
@@ -235,14 +234,13 @@ export function createDocumentsServiceApp(): express.Express {
       patch.active = req.body.active;
     }
     const updated = (await updateCategoryPg(existing.id, patch)) ?? existing;
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'category.updated',
-      resourceType: 'category',
-      resourceId: existing.id,
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'categoria.editada',
+      tipoObjeto: 'documento',
+      objetoId: existing.id,
+      objetoNombre: updated.name,
+      detalle: patch as Record<string, unknown>,
+    };
     res.json({ data: serializeCategory(updated) });
   });
 
@@ -254,14 +252,13 @@ export function createDocumentsServiceApp(): express.Express {
       return;
     }
     const updated = (await updateCategoryPg(existing.id, { active: false })) ?? existing;
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'category.deactivated',
-      resourceType: 'category',
-      resourceId: existing.id,
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'categoria.desactivada',
+      tipoObjeto: 'documento',
+      objetoId: existing.id,
+      objetoNombre: existing.name,
+      detalle: { active: false },
+    };
     res.json({ data: serializeCategory(updated) });
   });
 
@@ -343,15 +340,20 @@ export function createDocumentsServiceApp(): express.Express {
       ownerId: auth.user.id,
     });
 
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'case.created',
-      resourceType: 'case',
-      resourceId: created.id,
-      changes: { title: created.title, matter: created.matter, subMatter: created.subMatter },
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'expediente.creado',
+      tipoObjeto: 'expediente',
+      objetoId: created.id,
+      objetoNombre: `${created.reference} · ${created.title}`,
+      detalle: {
+        expedienteId: created.id,
+        expedienteReferencia: created.reference,
+        expedienteNombre: created.title,
+        estado: created.status,
+        materia: created.matter,
+        subMateria: created.subMatter,
+      },
+    };
 
     res.status(201).json({ data: { ...serializeCase(created), documentCount: 0 } });
   });
@@ -433,15 +435,35 @@ export function createDocumentsServiceApp(): express.Express {
     }
 
     const updated = (await updateCasePg(item.id, patch)) ?? item;
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'case.updated',
-      resourceType: 'case',
-      resourceId: item.id,
-      changes,
-      ipAddress: req.ip ?? null,
-    });
+    const auditPayloads = [
+      {
+        accion: 'expediente.editado',
+        tipoObjeto: 'expediente' as const,
+        objetoId: item.id,
+        objetoNombre: `${updated.reference} · ${updated.title}`,
+        detalle: {
+          expedienteId: item.id,
+          expedienteReferencia: updated.reference,
+          expedienteNombre: updated.title,
+          cambios: changes,
+        },
+      },
+    ];
+    if (patch.status && patch.status !== item.status) {
+      auditPayloads.push({
+        accion: 'expediente.estado_cambiado',
+        tipoObjeto: 'expediente' as const,
+        objetoId: item.id,
+        objetoNombre: `${updated.reference} · ${updated.title}`,
+        detalle: {
+          expedienteId: item.id,
+          expedienteReferencia: updated.reference,
+          expedienteNombre: updated.title,
+          cambios: { estadoAnterior: item.status, estadoNuevo: patch.status },
+        },
+      });
+    }
+    res.locals.audit = auditPayloads;
     const allDocs = await listDocumentsPg(auth.organization.id, false);
     const documentCount = allDocs.filter((d) => d.caseId === item.id).length;
     res.json({ data: { ...serializeCase(updated), documentCount } });
@@ -460,15 +482,19 @@ export function createDocumentsServiceApp(): express.Express {
       return;
     }
     const updated = (await updateCasePg(item.id, { status: nextStatus })) ?? item;
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'case.status_changed',
-      resourceType: 'case',
-      resourceId: item.id,
-      changes: { from: item.status, to: nextStatus },
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'expediente.estado_cambiado',
+      tipoObjeto: 'expediente',
+      objetoId: item.id,
+      objetoNombre: `${item.reference} · ${item.title}`,
+      detalle: {
+        expedienteId: item.id,
+        expedienteReferencia: item.reference,
+        expedienteNombre: item.title,
+        estadoAnterior: item.status,
+        estadoNuevo: nextStatus,
+      },
+    };
     res.json({ data: serializeCase(updated) });
   });
 
@@ -480,15 +506,18 @@ export function createDocumentsServiceApp(): express.Express {
       return;
     }
     await deleteCasePg(item.id);
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'case.deleted',
-      resourceType: 'case',
-      resourceId: item.id,
-      changes: { title: item.title },
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'expediente.eliminado',
+      tipoObjeto: 'expediente',
+      objetoId: item.id,
+      objetoNombre: `${item.reference} · ${item.title}`,
+      detalle: {
+        expedienteId: item.id,
+        expedienteReferencia: item.reference,
+        expedienteNombre: item.title,
+        materia: item.matter,
+      },
+    };
     res.status(204).end();
   });
 
@@ -597,15 +626,20 @@ export function createDocumentsServiceApp(): express.Express {
 
     await updateDocumentPg(doc.id, { currentVersionId: version.id });
 
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'document.uploaded',
-      resourceType: 'document',
-      resourceId: doc.id,
-      changes: { title: doc.title, caseId: caseRecord.id, fileName },
-      ipAddress: req.ip ?? null,
-    });
+    res.locals.audit = {
+      accion: 'documento.creado',
+      tipoObjeto: 'documento',
+      objetoId: doc.id,
+      objetoNombre: doc.title,
+      detalle: {
+        fileName,
+        sizeBytes: file.buffer.length,
+        mimeType,
+        expedienteId: caseRecord.id,
+        expedienteReferencia: caseRecord.reference,
+        expedienteNombre: `${caseRecord.reference} · ${caseRecord.title}`,
+      },
+    };
 
     if (auth.permissions.includes('documents.process')) {
       await runTextExtractionPg({
@@ -655,14 +689,19 @@ export function createDocumentsServiceApp(): express.Express {
       patch.categoryId = req.body.categoryId ? String(req.body.categoryId).trim() : null;
     }
     const updated = (await updateDocumentPg(doc.id, patch)) ?? doc;
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'document.updated',
-      resourceType: 'document',
-      resourceId: doc.id,
-      ipAddress: req.ip ?? null,
-    });
+    const parentCase = await getCasePg(doc.caseId);
+    res.locals.audit = {
+      accion: 'documento.editado',
+      tipoObjeto: 'documento',
+      objetoId: doc.id,
+      objetoNombre: updated.title,
+      detalle: {
+        cambios: patch,
+        expedienteId: doc.caseId,
+        expedienteReferencia: parentCase?.reference ?? null,
+        expedienteNombre: parentCase ? `${parentCase.reference} · ${parentCase.title}` : null,
+      },
+    };
     const ver = updated.currentVersionId ? await getDocumentVersionPg(updated.currentVersionId, false) : null;
     res.json({ data: serializeDocument(updated, ver) });
   });
@@ -675,14 +714,18 @@ export function createDocumentsServiceApp(): express.Express {
       return;
     }
     const updated = (await updateDocumentPg(doc.id, { archivedAt: new Date() })) ?? doc;
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'document.archived',
-      resourceType: 'document',
-      resourceId: doc.id,
-      ipAddress: req.ip ?? null,
-    });
+    const parentCase = await getCasePg(doc.caseId);
+    res.locals.audit = {
+      accion: 'documento.eliminado',
+      tipoObjeto: 'documento',
+      objetoId: doc.id,
+      objetoNombre: doc.title,
+      detalle: {
+        expedienteId: doc.caseId,
+        expedienteReferencia: parentCase?.reference ?? null,
+        expedienteNombre: parentCase ? `${parentCase.reference} · ${parentCase.title}` : null,
+      },
+    };
     const ver = updated.currentVersionId ? await getDocumentVersionPg(updated.currentVersionId, false) : null;
     res.json({ data: serializeDocument(updated, ver) });
   });
@@ -765,15 +808,21 @@ export function createDocumentsServiceApp(): express.Express {
       });
     }
 
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'document.version_uploaded',
-      resourceType: 'document',
-      resourceId: doc.id,
-      changes: { versionNumber: nextNum, fileName },
-      ipAddress: req.ip ?? null,
-    });
+    const parentCase = await getCasePg(doc.caseId);
+    res.locals.audit = {
+      accion: 'documento.nueva_version',
+      tipoObjeto: 'documento',
+      objetoId: doc.id,
+      objetoNombre: doc.title,
+      detalle: {
+        versionNumber: nextNum,
+        fileName,
+        changeNote,
+        expedienteId: doc.caseId,
+        expedienteReferencia: parentCase?.reference ?? null,
+        expedienteNombre: parentCase ? `${parentCase.reference} · ${parentCase.title}` : null,
+      },
+    };
 
     const freshVersion = (await getDocumentVersionPg(version.id, false)) ?? version;
     res.status(201).json({ data: serializeVersion(freshVersion) });
@@ -794,15 +843,21 @@ export function createDocumentsServiceApp(): express.Express {
       status: version.extractedText.trim() ? 'indexed' : 'stored',
     })) ?? doc;
 
-    await recordAuditPg({
-      organizationId: auth.organization.id,
-      actorId: auth.user.id,
-      action: 'document.version_restored',
-      resourceType: 'document',
-      resourceId: doc.id,
-      changes: { versionId: version.id, versionNumber: version.versionNumber },
-      ipAddress: req.ip ?? null,
-    });
+    const parentCase = await getCasePg(doc.caseId);
+    res.locals.audit = {
+      accion: 'documento.version_restaurada',
+      tipoObjeto: 'documento',
+      objetoId: doc.id,
+      objetoNombre: doc.title,
+      detalle: {
+        versionId: version.id,
+        versionNumber: version.versionNumber,
+        fileName: version.fileName,
+        expedienteId: doc.caseId,
+        expedienteReferencia: parentCase?.reference ?? null,
+        expedienteNombre: parentCase ? `${parentCase.reference} · ${parentCase.title}` : null,
+      },
+    };
     res.json({ data: serializeDocument(updated, version) });
   });
 
@@ -816,6 +871,22 @@ export function createDocumentsServiceApp(): express.Express {
     }
     const inline = String(req.query.disposition ?? '').toLowerCase() === 'inline';
     const safeName = version.fileName.replace(/"/g, '');
+    const parentCase = await getCasePg(doc.caseId);
+    res.locals.audit = {
+      accion: 'documento.descargado',
+      tipoObjeto: 'documento',
+      objetoId: doc.id,
+      objetoNombre: doc.title,
+      detalle: {
+        versionId: version.id,
+        versionNumber: version.versionNumber,
+        fileName: version.fileName,
+        disposicion: inline ? 'inline' : 'attachment',
+        expedienteId: doc.caseId,
+        expedienteReferencia: parentCase?.reference ?? null,
+        expedienteNombre: parentCase ? `${parentCase.reference} · ${parentCase.title}` : null,
+      },
+    };
     res.setHeader('Content-Type', version.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename="${safeName}"`);
     res.setHeader('Content-Length', String(version.content.length));

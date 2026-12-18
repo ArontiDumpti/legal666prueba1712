@@ -56,6 +56,7 @@ const FREE_PERMISSIONS: readonly PermissionId[] = [
   'documents.write',
   'categories.read',
   'categories.manage',
+  'audit.read',
   'notifications.read',
 ];
 
@@ -94,6 +95,7 @@ export const ROLE_PERMISSIONS: Record<RoleId, readonly PermissionId[]> = {
     'categories.read',
     'search.use',
     'assistant.use',
+    'audit.read',
     'notifications.read',
   ],
   analyst: [

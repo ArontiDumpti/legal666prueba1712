@@ -1,5 +1,5 @@
 import { relations } from 'drizzle-orm';
-import { boolean, index, integer, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { bigserial, boolean, index, integer, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
 
 // ============================================================================
 // Domain 1: Identity, Organizations, RBAC, Superadmin & Audit (auth-service)
@@ -86,6 +86,32 @@ export const auditEvents = pgTable(
     occurredAt: timestamp('occurred_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index('audit_events_org_time_idx').on(table.organizationId, table.occurredAt)],
+);
+
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    fechaHora: timestamp('fecha_hora', { withTimezone: true }).defaultNow().notNull(),
+    usuarioId: text('usuario_id'),
+    usuarioNombre: text('usuario_nombre').notNull().default('Sistema'),
+    rol: text('rol').notNull().default('anonymous'),
+    accion: text('accion').notNull(),
+    tipoObjeto: text('tipo_objeto').notNull(), // expediente | documento | usuario | consulta_ia | sesion
+    objetoId: text('objeto_id'),
+    objetoNombre: text('objeto_nombre'),
+    detalle: jsonb('detalle').$type<Record<string, unknown> | null>(),
+    ip: text('ip'),
+    workspaceId: text('workspace_id')
+      .notNull()
+      .references(() => organizations.id),
+  },
+  (table) => [
+    index('audit_log_workspace_fecha_idx').on(table.workspaceId, table.fechaHora),
+    index('audit_log_workspace_tipo_fecha_idx').on(table.workspaceId, table.tipoObjeto, table.fechaHora),
+    index('audit_log_workspace_usuario_fecha_idx').on(table.workspaceId, table.usuarioId, table.fechaHora),
+    index('audit_log_workspace_accion_idx').on(table.workspaceId, table.accion),
+  ],
 );
 
 // ============================================================================
@@ -304,6 +330,7 @@ export const organizationsRelations = relations(organizations, ({ many }) => ({
   documents: many(documents),
   conversations: many(conversations),
   auditEvents: many(auditEvents),
+  auditLogs: many(auditLog),
 }));
 
 export const usersRelations = relations(users, ({ one, many }) => ({

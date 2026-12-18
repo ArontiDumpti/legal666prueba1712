@@ -1,4 +1,4 @@
-import { loadApiCollections, loadAuditPage, loadCaseDetail, loadCasePage, loadConversations, loadDocumentPage, loadNotificationPage, readPage, request, streamRequest, webRequest } from './api';
+import { askAuditAi, downloadAuditExport, loadApiCollections, loadAuditPage, loadCaseDetail, loadCasePage, loadConversations, loadDocumentPage, loadNotificationPage, readPage, request, streamRequest, triggerPeriodicAuditSummary, webRequest } from './api';
 import { caseIdFromPath, paths, viewFromPath, viewPaths } from './endpoints';
 import { closeNavigation, paintChrome, showGate, showLanding, toast } from './chrome';
 import { closeDocumentMenu, findDocument, openDocumentMenu, runDocumentAction, showDocumentPdf } from './documents';
@@ -400,6 +400,12 @@ document.addEventListener('click',async(event)=>{
 	const openCaseButton=event.target.closest('[data-open-case]');if(openCaseButton){openCase(openCaseButton.dataset.openCase);return;}
 	const searchOpen=event.target.closest('[data-search-open]');if(searchOpen?.dataset.searchOpen){const id=searchOpen.dataset.searchOpen;closeDocumentMenu();if(!documents.some((doc)=>doc.id===id)){const hit=(state.searchHits||[]).find((item)=>item.id===id);if(hit)documents.push(hit);else if(apiMode!=='demo'){try{const payload=await request(paths.document(id));if(payload.data)documents.push(payload.data);}catch{return toast('No se pudo abrir el documento.');}}}runDocumentAction('text', id);return;}
 	const pagerButton=event.target.closest('[data-page-key]');if(pagerButton && !pagerButton.disabled){const key=pagerButton.dataset.pageKey;const meta=state.paging[key];if(!meta)return;const next=pagerButton.dataset.pageDir==='next'?meta.page+1:meta.page-1;if(next<1||next>meta.lastPage)return;state.paging[key].page=next;if(key==='search')return runSearch(next);if(key==='cases')return loadCasePage();if(key==='documents')return loadDocumentPage();if(key==='audit')return loadAuditPage();if(key==='notifications')return loadNotificationPage();return;}
+	const auditReset=event.target.closest('[data-audit-reset]');if(auditReset){state.auditActor='';state.auditAction='';state.auditResource='';state.auditCaseId='';state.auditFrom='';state.auditTo='';state.paging.audit.page=1;loadAuditPage();return;}
+	const auditPrompt=event.target.closest('[data-audit-ai-prompt]');if(auditPrompt){askAuditAi(auditPrompt.dataset.auditAiPrompt||'');return;}
+	const auditExportBtn=event.target.closest('[data-audit-export]');if(auditExportBtn){const fmt=auditExportBtn.dataset.auditExport||'xlsx';try{await downloadAuditExport(fmt);toast(fmt==='pdf'?'Reporte PDF descargado.':'Archivo Excel descargado.');}catch(err){toast(err?.message||'No se pudo exportar el registro de auditoría.');}return;}
+	const auditPeriodicBtn=event.target.closest('[data-audit-periodic]');if(auditPeriodicBtn){await triggerPeriodicAuditSummary(auditPeriodicBtn.dataset.auditPeriodic||'daily');return;}
+	const auditDismissPeriodic=event.target.closest('[data-audit-dismiss-periodic]');if(auditDismissPeriodic){state.auditPeriodicResult=null;render();return;}
+	const auditJsonBtn=event.target.closest('[data-audit-toggle-json]');if(auditJsonBtn){const id=auditJsonBtn.dataset.auditToggleJson;state.auditExpandedIds={...(state.auditExpandedIds||{}),[id]:!state.auditExpandedIds?.[id]};render();return;}
 	const nav=event.target.closest('[data-nav]');if(nav)return changeView(nav.dataset.nav);
 	const action=event.target.closest('[data-action]')?.dataset.action;
 	if(action==='delete-case'){const button=event.target.closest('[data-action="delete-case"]');if(!can('cases.write'))return toast('Tu rol puede consultar expedientes, no eliminarlos.');if(apiMode==='demo')return toast('En el modo de demostración los expedientes son de ejemplo.');const dialog=document.getElementById('delete-case-modal');dialog.dataset.caseId=button.dataset.caseId;dialog.querySelector('[data-delete-case-name]').textContent=button.dataset.caseTitle||'este expediente';const phrase=dialog.querySelector('[data-delete-case-phrase]');phrase.value='';dialog.querySelector('[data-delete-case-submit]').disabled=true;dialog.showModal();drawIcons(dialog);phrase.focus();return;}
@@ -729,7 +735,10 @@ document.addEventListener('submit',async(event)=>{
 		else{const needle=state.query.trim().toLowerCase();state.searchHits=documents.filter((doc)=>`${doc.title} ${doc.caseName||''}`.toLowerCase().includes(needle)).map((doc)=>({...doc,match:'exact',excerpt:doc.title}));state.paging.search={page:1,lastPage:1,total:state.searchHits.length};render();}
 	}
 	if(event.target.matches('[data-audit-filters]')){
-		event.preventDefault();const data=new FormData(event.target);state.auditActor=data.get('actorId')||'';state.auditResource=data.get('resourceType')||'';state.auditFrom=data.get('from')||'';state.auditTo=data.get('to')||'';state.paging.audit.page=1;loadAuditPage();
+		event.preventDefault();const data=new FormData(event.target);state.auditActor=data.get('usuarioId')||data.get('actorId')||'';state.auditAction=data.get('accion')||'';state.auditResource=data.get('tipoObjeto')||data.get('resourceType')||'';state.auditCaseId=data.get('expedienteId')||'';state.auditFrom=data.get('from')||'';state.auditTo=data.get('to')||'';state.paging.audit.page=1;loadAuditPage();return;
+	}
+	if(event.target.matches('[data-audit-ai-form]')){
+		event.preventDefault();const q=String(new FormData(event.target).get('question')||'').trim();askAuditAi(q);return;
 	}
 	if(event.target.matches('[data-assistant-case-search]')){event.preventDefault();state.assistantCaseQuery=new FormData(event.target).get('caseQuery')||'';render();return;}
 	if(event.target.matches('[data-assistant-document-search]')){event.preventDefault();state.assistantDocumentQuery=new FormData(event.target).get('documentQuery')||'';render();return;}

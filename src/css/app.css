@@ -7,5 +7,6 @@
 @import './legalcloud/themes.css';
 @import './legalcloud/shell.css';
 @import './legalcloud/components.css';
+@import './legalcloud/audit.css';
 @import './legalcloud/landing.css';
 @import './legalcloud/responsive.css';

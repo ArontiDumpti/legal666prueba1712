@@ -1,9 +1,10 @@
-import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, ilike, inArray, isNull, lte, or, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   accessTokens,
   assistantMessages,
   auditEvents,
+  auditLog,
   cases,
   categories,
   conversations,
@@ -31,6 +32,8 @@ import type {
   AccessTokenRecord,
   AssistantMessageRecord,
   AuditEventRecord,
+  AuditLogRecord,
+  AuditObjectType,
   AuthContext,
   CaseMatter,
   CaseRecord,
@@ -720,6 +723,244 @@ export async function revokeSuperAdminSessionPg(rawToken: string | undefined): P
   }
 }
 
+function mapAuditLogRow(row: typeof auditLog.$inferSelect): AuditLogRecord {
+  return {
+    id: Number(row.id),
+    fechaHora: toIso(row.fechaHora),
+    usuarioId: row.usuarioId ?? null,
+    usuarioNombre: row.usuarioNombre || 'Sistema',
+    rol: row.rol || 'anonymous',
+    accion: row.accion,
+    tipoObjeto: (row.tipoObjeto as AuditObjectType) || 'usuario',
+    objetoId: row.objetoId ?? null,
+    objetoNombre: row.objetoNombre ?? null,
+    detalle: (row.detalle as Record<string, unknown> | null) ?? null,
+    ip: row.ip ?? null,
+    workspaceId: row.workspaceId,
+  };
+}
+
+/**
+ * Strictly append-only insert into `audit_log`.
+ * No update or delete operations exist for `audit_log`.
+ */
+export async function insertAuditLogPg(input: {
+  workspaceId: string;
+  usuarioId: string | null;
+  usuarioNombre: string;
+  rol: string;
+  accion: string;
+  tipoObjeto: AuditObjectType;
+  objetoId?: string | null;
+  objetoNombre?: string | null;
+  detalle?: Record<string, unknown> | null;
+  ip?: string | null;
+  fechaHora?: Date;
+}): Promise<AuditLogRecord> {
+  try {
+    const [row] = await db
+      .insert(auditLog)
+      .values({
+        fechaHora: input.fechaHora ?? new Date(),
+        usuarioId: input.usuarioId ?? null,
+        usuarioNombre: (input.usuarioNombre || 'Sistema').slice(0, 180),
+        rol: (input.rol || 'anonymous').slice(0, 64),
+        accion: input.accion.slice(0, 120),
+        tipoObjeto: input.tipoObjeto,
+        objetoId: input.objetoId ?? null,
+        objetoNombre: input.objetoNombre ? input.objetoNombre.slice(0, 260) : null,
+        detalle: input.detalle ?? null,
+        ip: input.ip ? input.ip.slice(0, 120) : null,
+        workspaceId: input.workspaceId,
+      })
+      .returning();
+    return mapAuditLogRow(row);
+  } catch (err) {
+    throw dbError('insertAuditLogPg', err);
+  }
+}
+
+export interface AuditLogQueryFilters {
+  workspaceId: string;
+  allowedTypes?: readonly AuditObjectType[];
+  usuarioId?: string;
+  usuarioQuery?: string;
+  accion?: string;
+  tipoObjeto?: AuditObjectType | '';
+  expedienteId?: string;
+  expedienteRef?: string;
+  from?: Date | null;
+  to?: Date | null;
+  search?: string;
+  page?: number;
+  perPage?: number;
+}
+
+export async function queryAuditLogPg(filters: AuditLogQueryFilters): Promise<{
+  data: AuditLogRecord[];
+  total: number;
+  page: number;
+  perPage: number;
+  lastPage: number;
+}> {
+  try {
+    const allowed = filters.allowedTypes;
+    if (allowed && allowed.length === 0) {
+      return { data: [], total: 0, page: 1, perPage: filters.perPage ?? 20, lastPage: 1 };
+    }
+
+    const conditions = [eq(auditLog.workspaceId, filters.workspaceId)];
+
+    if (allowed && allowed.length > 0) {
+      conditions.push(inArray(auditLog.tipoObjeto, [...allowed]));
+    }
+    if (filters.tipoObjeto) {
+      if (allowed && !allowed.includes(filters.tipoObjeto)) {
+        return { data: [], total: 0, page: 1, perPage: filters.perPage ?? 20, lastPage: 1 };
+      }
+      conditions.push(eq(auditLog.tipoObjeto, filters.tipoObjeto));
+    }
+    if (filters.usuarioId) {
+      conditions.push(eq(auditLog.usuarioId, filters.usuarioId));
+    }
+    if (filters.usuarioQuery) {
+      conditions.push(ilike(auditLog.usuarioNombre, `%${filters.usuarioQuery}%`));
+    }
+    if (filters.accion) {
+      conditions.push(eq(auditLog.accion, filters.accion));
+    }
+    if (filters.from) {
+      conditions.push(gte(auditLog.fechaHora, filters.from));
+    }
+    if (filters.to) {
+      conditions.push(lte(auditLog.fechaHora, filters.to));
+    }
+    if (filters.expedienteId) {
+      const expId = filters.expedienteId;
+      conditions.push(
+        or(
+          and(eq(auditLog.tipoObjeto, 'expediente'), eq(auditLog.objetoId, expId)),
+          sql`${auditLog.detalle}->>'expedienteId' = ${expId}`,
+          sql`${auditLog.detalle}->>'caseId' = ${expId}`,
+        )!,
+      );
+    }
+    if (filters.expedienteRef) {
+      const pattern = `%${filters.expedienteRef}%`;
+      conditions.push(
+        or(
+          ilike(auditLog.objetoNombre, pattern),
+          sql`COALESCE(${auditLog.detalle}->>'expedienteReferencia', '') ILIKE ${pattern}`,
+          sql`COALESCE(${auditLog.detalle}->>'expedienteNombre', '') ILIKE ${pattern}`,
+        )!,
+      );
+    }
+    if (filters.search) {
+      const pattern = `%${filters.search}%`;
+      conditions.push(
+        or(
+          ilike(auditLog.usuarioNombre, pattern),
+          ilike(auditLog.accion, pattern),
+          ilike(auditLog.objetoNombre, pattern),
+          sql`CAST(${auditLog.detalle} AS TEXT) ILIKE ${pattern}`,
+        )!,
+      );
+    }
+
+    const whereClause = and(...conditions);
+    const perPage = Math.min(200, Math.max(1, Math.floor(filters.perPage ?? 20)));
+    const page = Math.max(1, Math.floor(filters.page ?? 1));
+    const offset = (page - 1) * perPage;
+
+    const [countRows, rows] = await Promise.all([
+      db.select({ count: sql<number>`count(*)::int` }).from(auditLog).where(whereClause),
+      db
+        .select()
+        .from(auditLog)
+        .where(whereClause)
+        .orderBy(desc(auditLog.fechaHora), desc(auditLog.id))
+        .limit(perPage)
+        .offset(offset),
+    ]);
+
+    const total = Number(countRows[0]?.count ?? 0);
+    const lastPage = Math.max(1, Math.ceil(total / perPage));
+    return {
+      data: rows.map(mapAuditLogRow),
+      total,
+      page: Math.min(page, lastPage),
+      perPage,
+      lastPage,
+    };
+  } catch (err) {
+    throw dbError('queryAuditLogPg', err);
+  }
+}
+
+export async function listAuditLogWindowPg(params: {
+  workspaceId: string;
+  from?: Date | null;
+  to?: Date | null;
+  allowedTypes?: readonly AuditObjectType[];
+  limit?: number;
+}): Promise<AuditLogRecord[]> {
+  try {
+    if (params.allowedTypes && params.allowedTypes.length === 0) return [];
+    const conditions = [eq(auditLog.workspaceId, params.workspaceId)];
+    if (params.allowedTypes && params.allowedTypes.length > 0) {
+      conditions.push(inArray(auditLog.tipoObjeto, [...params.allowedTypes]));
+    }
+    if (params.from) conditions.push(gte(auditLog.fechaHora, params.from));
+    if (params.to) conditions.push(lte(auditLog.fechaHora, params.to));
+
+    const rows = await db
+      .select()
+      .from(auditLog)
+      .where(and(...conditions))
+      .orderBy(desc(auditLog.fechaHora), desc(auditLog.id))
+      .limit(Math.min(2000, Math.max(1, params.limit ?? 500)));
+
+    return rows.map(mapAuditLogRow);
+  } catch (err) {
+    throw dbError('listAuditLogWindowPg', err);
+  }
+}
+
+export async function hasNotificationOfTypeSincePg(
+  orgId: string,
+  type: string,
+  since: Date,
+): Promise<boolean> {
+  try {
+    const rows = await db
+      .select({ id: notifications.id })
+      .from(notifications)
+      .where(
+        and(
+          eq(notifications.organizationId, orgId),
+          eq(notifications.type, type),
+          gte(notifications.createdAt, since),
+        ),
+      )
+      .limit(1);
+    return rows.length > 0;
+  } catch (err) {
+    throw dbError('hasNotificationOfTypeSincePg', err);
+  }
+}
+
+export async function listActiveOrganizationsPg(): Promise<OrganizationRecord[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(organizations)
+      .where(eq(organizations.status, 'active'));
+    return rows.map(mapOrg);
+  } catch (err) {
+    throw dbError('listActiveOrganizationsPg', err);
+  }
+}
+
 export async function recordAuditPg(input: {
   organizationId: string;
   actorId: string | null;
@@ -1305,11 +1546,20 @@ export async function buildDashboardPg(auth: AuthContext): Promise<Record<string
     const perms = new Set<PermissionId>(auth.permissions);
     const result: Record<string, unknown> = {};
 
+    const allowedAuditTypes: AuditObjectType[] =
+      auth.user.role === 'administrator'
+        ? ['expediente', 'documento', 'usuario', 'consulta_ia', 'sesion']
+        : auth.user.role === 'records_manager'
+          ? ['expediente', 'documento', 'consulta_ia']
+          : [];
+
     const [orgCases, orgDocs, orgJobs, orgAudit] = await Promise.all([
       perms.has('cases.read') ? listCasesPg(orgId) : Promise.resolve([]),
       listDocumentsPg(orgId, false),
       listProcessingJobsPg(orgId),
-      perms.has('audit.read') ? listAuditEventsPg(orgId, 8) : Promise.resolve([]),
+      perms.has('audit.read') && allowedAuditTypes.length > 0
+        ? listAuditLogWindowPg({ workspaceId: orgId, allowedTypes: allowedAuditTypes, limit: 8 })
+        : Promise.resolve([]),
     ]);
 
     if (perms.has('cases.read')) {
@@ -1383,14 +1633,17 @@ export async function buildDashboardPg(auth: AuthContext): Promise<Record<string
     result.activity = activity;
     result.recentActivity = perms.has('audit.read')
       ? orgAudit.map((event) => ({
-          id: event.id,
-          actorId: event.actorId,
-          action: event.action,
-          resourceType: event.resourceType,
-          resourceId: event.resourceId,
-          changes: event.changes,
-          ipAddress: event.ipAddress,
-          occurredAt: event.occurredAt,
+          id: String(event.id),
+          actorId: event.usuarioId,
+          usuarioNombre: event.usuarioNombre,
+          rol: event.rol,
+          action: event.accion,
+          resourceType: event.tipoObjeto,
+          resourceId: event.objetoId,
+          objetoNombre: event.objetoNombre,
+          changes: event.detalle,
+          ipAddress: event.ip,
+          occurredAt: event.fechaHora,
         }))
       : [];
 

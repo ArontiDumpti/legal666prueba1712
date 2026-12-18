@@ -27,7 +27,10 @@ export const paths = {
     notificationReadAll: '/notificaciones/lectura',
     notificationUnread: '/notificaciones/no-leidas/conteo',
     dashboard: '/dashboard',
-    audit: '/audit-events',
+    audit: '/auditoria',
+    auditExport: '/auditoria/exportar',
+    auditAiSummary: '/auditoria/resumen-ia',
+    auditPeriodicSummary: '/auditoria/resumen-periodico',
     organization: '/organizacion',
 };
 
