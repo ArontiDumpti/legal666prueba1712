@@ -1,8 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 import type { AssistantMessageRecord, RagSource } from './types.ts';
 
-const DEFAULT_MODEL = 'gemini-4-hydrogen';
-const LITE_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
+const PREVIEW_FALLBACK_MODEL = 'gemini-3.1-flash-lite-preview';
 const VALID_MODEL_PATTERN = /^gemini-[0-9]+(?:\.[0-9]+)?-[a-z0-9][a-z0-9.-]{0,60}$/i;
 const DEPRECATED_MODEL_PATTERN = /^gemini-(?:1\.|2\.0|pro(?:$|[-.]))/i;
 const MAX_OCR_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -91,7 +91,7 @@ function delay(ms: number): Promise<void> {
 }
 
 function candidateModels(primary: string): string[] {
-  const ordered = [primary, DEFAULT_MODEL, LITE_FALLBACK_MODEL];
+  const ordered = [primary, DEFAULT_MODEL, PREVIEW_FALLBACK_MODEL];
   return ordered.filter((m, idx) => Boolean(m) && ordered.indexOf(m) === idx);
 }
 
@@ -436,10 +436,7 @@ export async function summarizeAuditWithGemini(params: {
   nowIso: string;
 }): Promise<string> {
   const ai = getClient();
-  const auditModel = 'gemini-4-hydrogen';
-  const models = [auditModel, ...candidateModels(getModel())].filter(
-    (m, i, arr) => arr.indexOf(m) === i,
-  );
+  const models = candidateModels(getModel());
 
   const systemInstruction = [
     'Eres un auditor analítico de actividad dentro de una plataforma de gestión documental jurídica y administrativa (LegalCloud AI).',
