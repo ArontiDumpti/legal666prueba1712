@@ -1,10 +1,14 @@
 import { request } from './api';
 import { paths } from './endpoints';
 import { escapeHtml } from './format';
-import { apiMode, state } from './store';
+import { apiMode, can, state } from './store';
 
 let previewRequestId = 0;
 let loadedPreviewKey = '';
+
+export function invalidateAssistantPreview() {
+	loadedPreviewKey = '';
+}
 
 function paintPreviewBody(html) {
 	const body = document.querySelector('[data-assistant-preview-body]');
@@ -60,13 +64,16 @@ export async function refreshAssistantPreview(selectedDocument) {
 	try {
 		const response = await request(paths.versionText(selectedDocument.id, versionId));
 		if (requestId !== previewRequestId || state.assistantDocumentId !== selectedDocument.id) return;
-		const text = String(response.text || '').trim();
+		const text = String(response?.data?.text ?? response?.text ?? '').trim();
 		loadedPreviewKey = text ? cacheKey : '';
 		state.assistantPreviewStatus = 'ready';
 		state.assistantPreviewText = text;
+		const retryOcrBtn = can('documents.process')
+			? `<button class="button button-quiet" type="button" data-document-action="ocr" data-document-id="${escapeHtml(selectedDocument.id)}">Extraer texto ahora (OCR)</button>`
+			: '';
 		paintPreviewBody(text
 			? `<pre class="preview-text" data-assistant-preview-text>${escapeHtml(text)}</pre>`
-			: '<div class="preview-empty"><p>Este documento todavía no tiene texto extraído. Al consultarlo, el asistente extraerá el texto automáticamente.</p></div>');
+			: `<div class="preview-empty"><p>Este documento todavía no tiene texto extraído. Al consultarlo, el asistente extraerá el texto automáticamente.</p>${retryOcrBtn}</div>`);
 	} catch {
 		if (requestId !== previewRequestId || state.assistantDocumentId !== selectedDocument.id) return;
 		loadedPreviewKey = '';

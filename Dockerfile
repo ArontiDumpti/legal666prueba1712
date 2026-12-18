@@ -33,6 +33,7 @@ COPY src/lib/firebase-admin.ts ./src/lib/firebase-admin.ts
 COPY views ./views
 COPY public ./public
 COPY docs ./docs
+COPY drizzle ./drizzle
 
 USER node
 EXPOSE 8080

@@ -1,8 +1,8 @@
 import { GoogleGenAI } from '@google/genai';
 import type { AssistantMessageRecord, RagSource } from './types.ts';
 
-const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
-const PREVIEW_FALLBACK_MODEL = 'gemini-3.1-flash-lite-preview';
+const DEFAULT_MODEL = 'gemini-4-hydrogen';
+const LITE_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 const VALID_MODEL_PATTERN = /^gemini-[0-9]+(?:\.[0-9]+)?-[a-z0-9][a-z0-9.-]{0,60}$/i;
 const DEPRECATED_MODEL_PATTERN = /^gemini-(?:1\.|2\.0|pro(?:$|[-.]))/i;
 const MAX_OCR_BYTES = 15 * 1024 * 1024; // 15 MB
@@ -66,8 +66,20 @@ function getClient(): GoogleGenAI {
 }
 
 function extractStatusCode(error: unknown): number {
-  const err = error as { status?: number; code?: number; error?: { code?: number; status?: string } } | undefined;
-  return Number(err?.status ?? err?.code ?? err?.error?.code) || 0;
+  const err = error as {
+    status?: number;
+    code?: number;
+    message?: string;
+    error?: { code?: number; status?: string; message?: string };
+  } | undefined;
+  const direct = Number(err?.status ?? err?.code ?? err?.error?.code) || 0;
+  if (direct >= 100 && direct <= 599) return direct;
+  const msg = String(err?.message ?? err?.error?.message ?? '');
+  const leading = msg.match(/^\s*(\d{3})\b/);
+  if (leading) return Number(leading[1]);
+  const jsonCode = msg.match(/"code"\s*:\s*(\d{3})/);
+  if (jsonCode) return Number(jsonCode[1]);
+  return 0;
 }
 
 function isRetryableStatus(status: number): boolean {
@@ -79,10 +91,8 @@ function delay(ms: number): Promise<void> {
 }
 
 function candidateModels(primary: string): string[] {
-  if (primary === DEFAULT_MODEL) {
-    return [DEFAULT_MODEL, PREVIEW_FALLBACK_MODEL];
-  }
-  return [primary];
+  const ordered = [primary, DEFAULT_MODEL, LITE_FALLBACK_MODEL];
+  return ordered.filter((m, idx) => Boolean(m) && ordered.indexOf(m) === idx);
 }
 
 function extractInteractionText(interaction: unknown): string {
@@ -154,7 +164,10 @@ function describeUpstreamError(error: unknown): LlmProviderFailedError {
   console.error('[LegalCloud][Gemini] Request failed:', status || 'unknown', err?.message ?? err?.error?.message ?? 'upstream error');
 
   if (status === 401 || status === 403) {
-    return new LlmProviderFailedError('No se pudo autenticar con el servicio de IA. Revisa la clave GEMINI_API_KEY en Settings > Secrets.');
+    return new LlmProviderFailedError('No se pudo autenticar con el servicio de IA. Revisa la clave GEMINI_API_KEY.');
+  }
+  if (status === 402) {
+    return new LlmProviderFailedError('La cuenta de Gemini API no tiene créditos disponibles (error 402). Verifica la facturación de tu clave GEMINI_API_KEY.');
   }
   if (status === 400 || status === 404) {
     return new LlmProviderFailedError('El modelo de IA configurado no es válido o el contenido supera el límite admitido. Verifica GEMINI_MODEL.');
@@ -327,12 +340,7 @@ export async function extractTextWithGeminiOcr(
     return null;
   }
 
-  let ai: GoogleGenAI;
-  try {
-    ai = getClient();
-  } catch {
-    return null;
-  }
+  const ai = getClient();
 
   const resolvedMime = isPdf
     ? 'application/pdf'
@@ -353,42 +361,53 @@ export async function extractTextWithGeminiOcr(
     : 'Transcribe fielmente todo el texto visible de esta imagen sin resumir ni agregar comentarios.';
 
   const models = candidateModels(getModel());
+  let lastError: unknown = null;
   for (const model of models) {
-    try {
-      const interaction = await ai.interactions.create({
-        model,
-        input: [contentPart, { type: 'text', text: ocrPrompt }],
-        store: false,
-      });
-      const raw = extractInteractionText(interaction);
-      if (!raw) return null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const interaction = await ai.interactions.create({
+          model,
+          input: [contentPart, { type: 'text', text: ocrPrompt }],
+          store: false,
+        });
+        const raw = extractInteractionText(interaction);
+        if (!raw) return null;
 
-      const pageMarkerRegex = /(?:^|\n)\[P[áa]gina\s+(\d+)\]\s*\n?/gi;
-      const matches = Array.from(raw.matchAll(pageMarkerRegex));
-      if (matches.length > 0) {
-        const pages: string[] = [];
-        for (let i = 0; i < matches.length; i += 1) {
-          const start = (matches[i].index ?? 0) + matches[i][0].length;
-          const end = i + 1 < matches.length ? (matches[i + 1].index ?? raw.length) : raw.length;
-          pages.push(raw.slice(start, end).trim());
+        const pageMarkerRegex = /(?:^|\n)\[P[áa]gina\s+(\d+)\]\s*\n?/gi;
+        const matches = Array.from(raw.matchAll(pageMarkerRegex));
+        if (matches.length > 0) {
+          const pages: string[] = [];
+          for (let i = 0; i < matches.length; i += 1) {
+            const start = (matches[i].index ?? 0) + matches[i][0].length;
+            const end = i + 1 < matches.length ? (matches[i + 1].index ?? raw.length) : raw.length;
+            pages.push(raw.slice(start, end).trim());
+          }
+          const cleaned = pages.filter((p) => p.length > 0);
+          if (cleaned.length > 0) {
+            return { text: cleaned.join('\n\n').trim(), pages: cleaned };
+          }
         }
-        const cleaned = pages.filter((p) => p.length > 0);
-        if (cleaned.length > 0) {
-          return { text: cleaned.join('\n\n').trim(), pages: cleaned };
-        }
-      }
 
-      return { text: raw.trim(), pages: [raw.trim()] };
-    } catch (error) {
-      const status = extractStatusCode(error);
-      if (status === 404 && model !== models[models.length - 1]) {
-        continue;
+        return { text: raw.trim(), pages: [raw.trim()] };
+      } catch (error) {
+        lastError = error;
+        const status = extractStatusCode(error);
+        if ((status === 404 || status === 400) && model !== models[models.length - 1]) {
+          break; // try fallback model
+        }
+        if (isRetryableStatus(status) && attempt === 0) {
+          await delay(700);
+          continue;
+        }
+        console.warn('[LegalCloud][Gemini] OCR extraction failed:', status || 'unknown', (error as Error)?.message ?? error);
+        throw describeUpstreamError(error);
       }
-      console.warn('[LegalCloud][Gemini] OCR extraction failed:', status || 'unknown', (error as Error)?.message ?? error);
-      return null;
     }
   }
 
+  if (lastError) {
+    throw describeUpstreamError(lastError);
+  }
   return null;
 }
 

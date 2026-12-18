@@ -1,10 +1,11 @@
 import express from 'express';
 import type { Response } from 'express';
-import { wantsExternalLegalContext } from '../../server/documents.ts';
+import { extractDocumentText, wantsExternalLegalContext } from '../../server/documents.ts';
 import {
   LlmProviderFailedError,
   ProviderNotConfiguredError,
   answerWithGemini,
+  extractTextWithGeminiOcr,
   streamWithGemini,
   summarizeAuditWithGemini,
   type AuditAiEventInput,
@@ -17,6 +18,7 @@ import {
   deleteConversationPg,
   getCasePg,
   getConversationPg,
+  getDocumentVersionPg,
   listCasesPg,
   listConversationsPg,
   listCurrentVersionsForOrgPg,
@@ -25,6 +27,8 @@ import {
   listUsersByOrgPg,
   queryAuditLogPg,
   touchConversationPg,
+  updateDocumentPg,
+  updateDocumentVersionTextPg,
   updateMessagePg,
 } from '../../src/db/repository.ts';
 import {
@@ -325,6 +329,57 @@ export function createAiServiceApp(): express.Express {
       caseId ? getCasePg(caseId) : Promise.resolve(null),
     ]);
     const validCase = caseRecord && caseRecord.organizationId === auth.organization.id ? caseRecord : null;
+
+    // On-demand automatic OCR/text extraction for selected or active-case documents lacking text
+    const targetDocs = (documentIds.length > 0
+      ? docs.filter((d) => documentIds.includes(d.id) && (!caseId || d.caseId === caseId))
+      : caseId
+        ? docs.filter((d) => d.caseId === caseId)
+        : []
+    ).slice(0, 3);
+
+    for (const doc of targetDocs) {
+      if (!doc.currentVersionId) continue;
+      const existingVer = versionsById.get(doc.currentVersionId);
+      if (existingVer && existingVer.extractedText.trim().length > 0) continue;
+
+      try {
+        const fullVer = await getDocumentVersionPg(doc.currentVersionId, true);
+        if (!fullVer || !fullVer.content || fullVer.content.byteLength === 0) continue;
+
+        let extractedText = '';
+        let pages: string[] = [];
+        try {
+          const basic = await extractDocumentText(fullVer.content, fullVer.mimeType, fullVer.fileName);
+          extractedText = basic.text;
+          pages = basic.pages;
+        } catch (err) {
+          console.warn('[ai-service] On-demand basic extraction failed:', err);
+        }
+
+        const alnumChars = extractedText.replace(/[^\p{L}\p{N}]+/gu, '').length;
+        if (!extractedText.trim() || alnumChars < 40) {
+          try {
+            const ocr = await extractTextWithGeminiOcr(fullVer.content, fullVer.mimeType, fullVer.fileName);
+            if (ocr && ocr.text.trim().length > extractedText.trim().length) {
+              extractedText = ocr.text;
+              pages = ocr.pages;
+            }
+          } catch (ocrErr) {
+            console.warn('[ai-service] On-demand Gemini OCR failed:', ocrErr instanceof Error ? ocrErr.message : ocrErr);
+          }
+        }
+
+        if (extractedText.trim()) {
+          const updatedVer = await updateDocumentVersionTextPg(fullVer.id, extractedText, pages);
+          await updateDocumentPg(doc.id, { status: 'indexed' });
+          versionsById.set(fullVer.id, updatedVer ?? { ...fullVer, extractedText, pages });
+        }
+      } catch (err) {
+        console.warn('[ai-service] On-demand extraction error:', err);
+      }
+    }
+
     const sources = buildRagSourcesStateless({
       docs,
       versionsById,

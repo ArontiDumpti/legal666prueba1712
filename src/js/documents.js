@@ -1,4 +1,5 @@
 import { loadApiCollections, request } from './api';
+import { invalidateAssistantPreview } from './assistant-preview';
 import { paths } from './endpoints';
 import { drawIcons } from './icons';
 import { showAuth, toast } from './chrome';
@@ -73,7 +74,7 @@ export async function showDocumentText(doc) {
 	}
 	try {
 		const response = await request(paths.versionText(doc.id, versionId));
-		const text = (response.text || '').trim();
+		const text = String(response?.data?.text ?? response?.text ?? '').trim();
 		body.textContent = text || 'Todavía no hay texto extraído. Si acabas de cargarlo, espera un momento o pulsa “Volver a extraer texto”.';
 	} catch {
 		body.textContent = 'No se pudo cargar el texto extraído.';
@@ -488,11 +489,20 @@ export async function runDocumentAction(action, documentId, versionId) {
 		try {
 			const versionId = doc.currentVersion?.id;
 			if (!versionId) return toast('Este documento no tiene una versión para procesar.');
-			await request(paths.process(doc.id, versionId), { method: 'POST' });
-			toast('La extracción de texto quedó en cola.');
+			toast('Extrayendo texto del documento…');
+			const payload = await request(paths.process(doc.id, versionId), { method: 'POST' });
+			const job = payload?.data || payload;
+			invalidateAssistantPreview();
 			await loadApiCollections();
+			if (job?.status === 'failed') {
+				toast(job.message || 'No se pudo extraer texto legible del documento.');
+			} else {
+				toast(job?.message || 'Texto extraído correctamente.');
+			}
 		}
-		catch { toast('No se pudo encolar la extracción. Puede que ya haya un proceso activo.'); }
+		catch (err) {
+			toast(err instanceof Error && err.message ? err.message : 'No se pudo ejecutar la extracción de texto.');
+		}
 		return;
 	}
 	if (action === 'archive') {

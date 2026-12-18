@@ -2,6 +2,7 @@ import { askAuditAi, downloadAuditExport, loadApiCollections, loadAuditPage, loa
 import { caseIdFromPath, paths, viewFromPath, viewPaths } from './endpoints';
 import { closeNavigation, paintChrome, showGate, showLanding, toast } from './chrome';
 import { closeDocumentMenu, findDocument, openDocumentMenu, runDocumentAction, showDocumentPdf } from './documents';
+import { invalidateAssistantPreview } from './assistant-preview';
 import { drawIcons } from './icons';
 import { escapeHtml, renderChatMarkdown } from './format';
 import { render } from './views';
@@ -272,6 +273,7 @@ async function ask(question) {
 			pending.status = 'failed';
 		}
 		state.assistantBusy = false;
+		if (!state.assistantPreviewText) invalidateAssistantPreview();
 		try { await loadConversations(); } catch { /* La respuesta ya está en el hilo. */ }
 		render();
 		scrollAssistantChat();

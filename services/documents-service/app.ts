@@ -105,10 +105,19 @@ async function runTextExtractionPg(params: {
     console.warn('[documents-service] Basic text extraction failed:', err);
   }
 
-  if (!extractedText.trim()) {
+  const alnumChars = extractedText.replace(/[^\p{L}\p{N}]+/gu, '').length;
+  const lowerMime = (params.mimeType || '').toLowerCase();
+  const lowerName = (params.fileName || '').toLowerCase();
+  const isPdfOrImage =
+    lowerMime.includes('pdf') ||
+    lowerName.endsWith('.pdf') ||
+    lowerMime.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(lowerName);
+
+  if (!extractedText.trim() || (isPdfOrImage && alnumChars < 40)) {
     try {
       const geminiOcr = await extractTextWithGeminiOcr(params.buffer, params.mimeType, params.fileName);
-      if (geminiOcr && geminiOcr.text.trim()) {
+      if (geminiOcr && geminiOcr.text.trim().length > extractedText.trim().length) {
         extractedText = geminiOcr.text;
         pages = geminiOcr.pages;
       }
@@ -902,6 +911,10 @@ export function createDocumentsServiceApp(): express.Express {
       return;
     }
     res.json({
+      documentId: doc.id,
+      versionId: version.id,
+      text: version.extractedText,
+      pages: version.pages,
       data: {
         documentId: doc.id,
         versionId: version.id,

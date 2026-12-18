@@ -46,6 +46,31 @@ async function runAuditBootstrap(): Promise<{ migrated: number; triggerActive: b
   try {
     try {
       await clientPool.query(`
+        CREATE TABLE IF NOT EXISTS public.audit_log (
+          id BIGSERIAL PRIMARY KEY,
+          fecha_hora TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          usuario_id TEXT,
+          usuario_nombre TEXT NOT NULL DEFAULT 'Sistema',
+          rol TEXT NOT NULL DEFAULT 'anonymous',
+          accion TEXT NOT NULL,
+          tipo_objeto TEXT NOT NULL CHECK (tipo_objeto IN ('expediente', 'documento', 'usuario', 'consulta_ia', 'sesion')),
+          objeto_id TEXT,
+          objeto_nombre TEXT,
+          detalle JSONB,
+          ip TEXT,
+          workspace_id TEXT NOT NULL REFERENCES public.organizations(id)
+        );
+        CREATE INDEX IF NOT EXISTS audit_log_workspace_fecha_idx
+          ON public.audit_log (workspace_id, fecha_hora DESC);
+        CREATE INDEX IF NOT EXISTS audit_log_workspace_tipo_fecha_idx
+          ON public.audit_log (workspace_id, tipo_objeto, fecha_hora DESC);
+        CREATE INDEX IF NOT EXISTS audit_log_workspace_usuario_fecha_idx
+          ON public.audit_log (workspace_id, usuario_id, fecha_hora DESC);
+        CREATE INDEX IF NOT EXISTS audit_log_workspace_accion_idx
+          ON public.audit_log (workspace_id, accion);
+      `);
+
+      await clientPool.query(`
         CREATE OR REPLACE FUNCTION public.prevent_audit_log_mutation()
         RETURNS TRIGGER AS $$
         BEGIN
