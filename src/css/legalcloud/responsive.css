@@ -61,6 +61,10 @@
 	.dashboard-grid { grid-template-columns: 1fr; }
 	.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 	.data-table { min-width: 820px; }
+	.data-table.category-subtable { min-width: 0; }
+	.category-col-name { width: 26%; }
+	.category-col-subs { width: 52%; }
+	.category-col-count { width: 22%; }
 }
 
 @media (max-width: 720px) {
@@ -98,6 +102,15 @@
 	.settings-card { padding: 18px; }
 	.settings-facts { grid-template-columns: 1fr; }
 	.settings-account { align-items: flex-start; }
+	.category-subtable thead, .category-subtable colgroup { display: none; }
+	.category-subtable, .category-subtable tbody, .category-subtable tr, .category-subtable td { display: block; width: 100%; }
+	.category-subtable tr { padding: 12px 14px; border-top: 1px solid var(--line-soft); }
+	.category-subtable tbody tr:first-child { border-top: 0; }
+	.category-subtable td { padding: 0; border-top: 0; }
+	.category-subdesc { margin-top: 8px; }
+	.category-subcount { margin-top: 8px; text-align: left; }
+	.category-count-btn { text-align: left; }
+	.category-count-chip { justify-content: flex-start; }
 	.settings-actions, .settings-danger { align-items: stretch; flex-direction: column; }
 	.settings-actions .button, .settings-danger .button { width: 100%; }
 }
