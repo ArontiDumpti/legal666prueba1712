@@ -52,6 +52,81 @@ function cleanPageText(raw: string): string {
     .trim();
 }
 
+export function detectMimeFromBuffer(buffer: Buffer | null | undefined): string | null {
+  if (!buffer || buffer.byteLength < 4) return null;
+  // %PDF-
+  if (
+    buffer.byteLength >= 5 &&
+    buffer[0] === 0x25 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x44 &&
+    buffer[3] === 0x46 &&
+    buffer[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+  // PNG: 89 50 4E 47
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // GIF: 47 49 46 38
+  if (buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x38) {
+    return 'image/gif';
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    buffer.byteLength >= 12 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+const SCANNER_WATERMARK_PATTERN =
+  /\b(?:scanned\s+with\s+camscanner|escaneado\s+con\s+camscanner|camscanner|adobe\s+scan|microsoft\s+lens|tapscanner|genius\s+scan|cs\s+camscanner|p[áa]gina\s+\d+\s*(?:de|\/)\s*\d+|page\s+\d+\s*(?:of|\/)\s*\d+)\b/giu;
+
+export function stripScannerWatermarks(text: string): string {
+  return text.replace(SCANNER_WATERMARK_PATTERN, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function needsVisualOcr(params: {
+  extractedText: string;
+  pages: string[];
+  mimeType: string;
+  fileName: string;
+  buffer?: Buffer;
+}): boolean {
+  const lowerMime = (params.mimeType || '').toLowerCase();
+  const lowerName = (params.fileName || '').toLowerCase();
+  const detected = detectMimeFromBuffer(params.buffer);
+  const isPdfOrImage =
+    detected === 'application/pdf' ||
+    Boolean(detected?.startsWith('image/')) ||
+    lowerMime.includes('pdf') ||
+    lowerName.endsWith('.pdf') ||
+    lowerMime.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(lowerName);
+
+  if (!isPdfOrImage) return false;
+
+  const cleaned = stripScannerWatermarks(params.extractedText || '');
+  const meaningfulAlnum = cleaned.replace(/[^\p{L}\p{N}]+/gu, '').length;
+  if (meaningfulAlnum < 40) return true;
+
+  const pageCount = Math.max(1, params.pages.length);
+  if (pageCount > 1 && meaningfulAlnum / pageCount < 35) {
+    return true;
+  }
+
+  return false;
+}
+
 export async function extractDocumentText(
   buffer: Buffer,
   mimeType: string,
@@ -59,9 +134,12 @@ export async function extractDocumentText(
 ): Promise<{ text: string; pages: string[] }> {
   const lowerMime = (mimeType || '').toLowerCase();
   const lowerName = (fileName || '').toLowerCase();
+  const detected = detectMimeFromBuffer(buffer);
 
-  if (lowerMime.includes('pdf') || lowerName.endsWith('.pdf')) {
-    const data = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  if (detected === 'application/pdf' || lowerMime.includes('pdf') || lowerName.endsWith('.pdf')) {
+    // Copy into an isolated ArrayBuffer because unpdf/pdfjs transfers and detaches the backing buffer.
+    const data = new Uint8Array(buffer.byteLength);
+    data.set(buffer);
     const extracted = await extractText(data, { mergePages: false });
     const rawPages = Array.isArray(extracted.text) ? extracted.text : [String(extracted.text ?? '')];
     const pages = rawPages.map((page) => cleanPageText(String(page ?? '')));

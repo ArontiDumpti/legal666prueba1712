@@ -1,6 +1,6 @@
 import express from 'express';
 import type { Response } from 'express';
-import { extractDocumentText, wantsExternalLegalContext } from '../../server/documents.ts';
+import { extractDocumentText, needsVisualOcr, stripScannerWatermarks, wantsExternalLegalContext } from '../../server/documents.ts';
 import {
   LlmProviderFailedError,
   ProviderNotConfiguredError,
@@ -360,7 +360,18 @@ export function createAiServiceApp(): express.Express {
     for (const doc of targetDocs) {
       if (!doc.currentVersionId) continue;
       const existingVer = versionsById.get(doc.currentVersionId);
-      if (existingVer && existingVer.extractedText.trim().length > 0) continue;
+      if (
+        existingVer &&
+        existingVer.extractedText.trim().length > 0 &&
+        !needsVisualOcr({
+          extractedText: existingVer.extractedText,
+          pages: existingVer.pages || [],
+          mimeType: existingVer.mimeType || doc.mimeType,
+          fileName: existingVer.fileName || doc.title,
+        })
+      ) {
+        continue;
+      }
 
       try {
         const fullVer = await getDocumentVersionPg(doc.currentVersionId, true);
@@ -376,11 +387,19 @@ export function createAiServiceApp(): express.Express {
           console.warn('[ai-service] On-demand basic extraction failed:', err);
         }
 
-        const alnumChars = extractedText.replace(/[^\p{L}\p{N}]+/gu, '').length;
-        if (!extractedText.trim() || alnumChars < 40) {
+        if (
+          needsVisualOcr({
+            extractedText,
+            pages,
+            mimeType: fullVer.mimeType,
+            fileName: fullVer.fileName,
+            buffer: fullVer.content,
+          })
+        ) {
           try {
             const ocr = await extractTextWithGeminiOcr(fullVer.content, fullVer.mimeType, fullVer.fileName);
-            if (ocr && ocr.text.trim().length > extractedText.trim().length) {
+            const meaningfulBasicLen = stripScannerWatermarks(extractedText).length;
+            if (ocr && ocr.text.trim().length > 0 && (meaningfulBasicLen < 40 || ocr.text.trim().length >= meaningfulBasicLen)) {
               extractedText = ocr.text;
               pages = ocr.pages;
             }

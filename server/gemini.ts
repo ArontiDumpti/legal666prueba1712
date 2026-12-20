@@ -1,11 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
+import { detectMimeFromBuffer } from './documents.ts';
 import type { AssistantMessageRecord, RagSource } from './types.ts';
 
 const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
 const PREVIEW_FALLBACK_MODEL = 'gemini-3.1-flash-lite-preview';
+const OCR_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'];
 const VALID_MODEL_PATTERN = /^gemini-[0-9]+(?:\.[0-9]+)?-[a-z0-9][a-z0-9.-]{0,60}$/i;
 const DEPRECATED_MODEL_PATTERN = /^gemini-(?:1\.|2\.0|pro(?:$|[-.]))/i;
-const MAX_OCR_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_OCR_BYTES = 25 * 1024 * 1024; // 25 MB
 
 export class ProviderNotConfiguredError extends Error {
   constructor(message = 'El asistente de IA no está configurado todavía. Verifica la clave GEMINI_API_KEY en Settings > Secrets.') {
@@ -320,6 +322,32 @@ export async function* streamWithGemini(params: {
   throw describeUpstreamError(lastError);
 }
 
+function ocrCandidateModels(primary: string): string[] {
+  const ordered = [primary, DEFAULT_MODEL, PREVIEW_FALLBACK_MODEL, ...OCR_FALLBACK_MODELS];
+  return ordered.filter((m, idx) => Boolean(m) && ordered.indexOf(m) === idx);
+}
+
+function cleanOcrOutput(raw: string): string {
+  return raw
+    .replace(/^(?:aqu[ií]\s+tienes|a\s+continuaci[óo]n|bas[áa]ndome\s+en)[^\n]*:\s*\n+/iu, '')
+    .replace(/^```(?:markdown|text|txt)?\s*\n/i, '')
+    .replace(/\n```\s*$/i, '')
+    .trim();
+}
+
+function isEmptyOrRefusalOcr(text: string): boolean {
+  const cleaned = text.trim();
+  const alnum = cleaned.replace(/[^\p{L}\p{N}]+/gu, '');
+  if (alnum.length < 4) return true;
+  if (
+    cleaned.length < 180 &&
+    /no\s+(?:se\s+)?(?:encontr[óo]|puedo|es\s+posible|contiene|hay)\s+(?:texto|leer|transcribir)/iu.test(cleaned)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export async function extractTextWithGeminiOcr(
   buffer: Buffer,
   mimeType: string,
@@ -329,12 +357,15 @@ export async function extractTextWithGeminiOcr(
     return null;
   }
 
-  const lowerMime = (mimeType || '').toLowerCase();
+  const detectedMime = detectMimeFromBuffer(buffer);
+  const lowerMime = (detectedMime || mimeType || '').toLowerCase();
   const lowerName = (fileName || '').toLowerCase();
-  const isPdf = lowerMime.includes('pdf') || lowerName.endsWith('.pdf');
+  const isPdf = detectedMime === 'application/pdf' || lowerMime.includes('pdf') || lowerName.endsWith('.pdf');
   const isImage =
-    lowerMime.startsWith('image/') ||
-    /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(lowerName);
+    !isPdf &&
+    (Boolean(detectedMime?.startsWith('image/')) ||
+      lowerMime.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(lowerName));
 
   if (!isPdf && !isImage) {
     return null;
@@ -344,36 +375,62 @@ export async function extractTextWithGeminiOcr(
 
   const resolvedMime = isPdf
     ? 'application/pdf'
-    : lowerMime.startsWith('image/')
-      ? lowerMime
-      : lowerName.endsWith('.png')
-        ? 'image/png'
-        : lowerName.endsWith('.webp')
-          ? 'image/webp'
-          : 'image/jpeg';
+    : detectedMime && detectedMime.startsWith('image/')
+      ? detectedMime
+      : lowerMime.startsWith('image/')
+        ? lowerMime
+        : lowerName.endsWith('.png')
+          ? 'image/png'
+          : lowerName.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/jpeg';
 
   const contentPart = isPdf
     ? { type: 'document' as const, mime_type: resolvedMime, data: buffer.toString('base64') }
     : { type: 'image' as const, mime_type: resolvedMime, data: buffer.toString('base64') };
 
-  const ocrPrompt = isPdf
-    ? 'Transcribe fielmente todo el texto visible de este documento PDF en español (o su idioma original) sin resumir ni omitir datos. Si tiene varias páginas, separa cada página exactamente con el marcador [Página N] en una línea propia. No agregues comentarios ni explicaciones.'
-    : 'Transcribe fielmente todo el texto visible de esta imagen sin resumir ni agregar comentarios.';
+  const ocrSystemInstruction = [
+    'Eres un motor profesional de OCR y reconocimiento de escritura manuscrita (HTR) para documentos escaneados, fotografías de cuadernos/formularios (como CamScanner), tablas escritas a mano y expedientes.',
+    'Debes transcribir TODO el contenido visible: texto impreso, texto manuscrito (cursiva o imprenta), tablas, encabezados, nombres, apellidos, calificaciones, números, fechas, códigos y sellos legibles.',
+    'Si una página está inclinada, rotada, tiene cuadrícula o bajo contraste, igual debes leerla y transcribirla con la mayor fidelidad posible; usa [ilegible] solo para palabras puntuales imposibles de distinguir.',
+    'Conserva la estructura de tablas usando columnas separadas por " | " y una fila por línea.',
+    'Devuelve ÚNICAMENTE la transcripción limpia, sin saludos, sin introducciones ni explicaciones.',
+  ].join('\n');
 
-  const models = candidateModels(getModel());
+  const ocrPrompt = isPdf
+    ? 'Realiza OCR completo (incluyendo texto manuscrito, tablas y escaneos fotográficos) de todas las páginas de este PDF. Separa cada página con el marcador exacto [Página N] en una línea propia. No omitas filas ni páginas.'
+    : 'Realiza OCR completo (incluyendo texto manuscrito y tablas) de todo el contenido visible en esta imagen. No omitas filas ni datos.';
+
+  const models = ocrCandidateModels(getModel());
   let lastError: unknown = null;
-  for (const model of models) {
+  let lastNonEmpty = '';
+
+  for (let mIdx = 0; mIdx < models.length; mIdx += 1) {
+    const model = models[mIdx];
+    const hasNextModel = mIdx < models.length - 1;
+
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const interaction = await ai.interactions.create({
           model,
           input: [contentPart, { type: 'text', text: ocrPrompt }],
+          system_instruction: ocrSystemInstruction,
           store: false,
         });
-        const raw = extractInteractionText(interaction);
-        if (!raw) return null;
+        const raw = cleanOcrOutput(extractInteractionText(interaction));
+        if (!raw || isEmptyOrRefusalOcr(raw)) {
+          if (raw && !lastNonEmpty) lastNonEmpty = raw;
+          console.warn(
+            `[LegalCloud][Gemini] OCR returned empty/refusal on ${model} (attempt ${attempt + 1}); ${hasNextModel ? 'escalating to fallback model' : 'retrying'}`,
+          );
+          if (attempt === 0 && !hasNextModel) {
+            await delay(500);
+            continue;
+          }
+          break; // try next stronger OCR model
+        }
 
-        const pageMarkerRegex = /(?:^|\n)\[P[áa]gina\s+(\d+)\]\s*\n?/gi;
+        const pageMarkerRegex = /(?:^|\n)\s*\[P[áa]gina\s+(\d+)\]\s*\n?/gi;
         const matches = Array.from(raw.matchAll(pageMarkerRegex));
         if (matches.length > 0) {
           const pages: string[] = [];
@@ -388,23 +445,35 @@ export async function extractTextWithGeminiOcr(
           }
         }
 
-        return { text: raw.trim(), pages: [raw.trim()] };
+        return { text: raw, pages: [raw] };
       } catch (error) {
         lastError = error;
         const status = extractStatusCode(error);
-        if ((status === 404 || status === 400) && model !== models[models.length - 1]) {
-          break; // try fallback model
+        if ((status === 404 || status === 400) && hasNextModel) {
+          break; // try next fallback model
         }
-        if (isRetryableStatus(status) && attempt === 0) {
-          await delay(700);
-          continue;
+        if (isRetryableStatus(status)) {
+          if (attempt === 0) {
+            await delay(status === 429 ? 1000 : 700);
+            continue;
+          }
+          if (hasNextModel) {
+            console.warn(`[LegalCloud][Gemini] OCR ${status} on ${model}; rotating to fallback model.`);
+            break; // rotate to next model with separate rate limit bucket
+          }
         }
         console.warn('[LegalCloud][Gemini] OCR extraction failed:', status || 'unknown', (error as Error)?.message ?? error);
+        if (hasNextModel && status !== 401 && status !== 402 && status !== 403) {
+          break;
+        }
         throw describeUpstreamError(error);
       }
     }
   }
 
+  if (lastNonEmpty) {
+    return { text: lastNonEmpty, pages: [lastNonEmpty] };
+  }
   if (lastError) {
     throw describeUpstreamError(lastError);
   }

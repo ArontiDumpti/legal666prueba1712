@@ -486,10 +486,14 @@ export async function runDocumentAction(action, documentId, versionId) {
 	if (action === 'version') { fillDocumentForm('document-version-modal', doc).showModal(); return; }
 	if (action === 'ocr') {
 		if (apiMode === 'demo') { doc.status = 'processing'; render(); return toast('La extracción de texto quedó en cola.'); }
+		const ocrButtons = Array.from(document.querySelectorAll(`[data-document-action="ocr"][data-document-id="${CSS.escape(doc.id)}"]`));
+		if (ocrButtons.some((btn) => btn.disabled)) return;
+		const previousLabels = ocrButtons.map((btn) => btn.textContent);
+		ocrButtons.forEach((btn) => { btn.disabled = true; btn.textContent = 'Extrayendo texto (OCR)…'; });
 		try {
 			const versionId = doc.currentVersion?.id;
 			if (!versionId) return toast('Este documento no tiene una versión para procesar.');
-			toast('Extrayendo texto del documento…');
+			toast('Extrayendo texto del documento (OCR)…');
 			const payload = await request(paths.process(doc.id, versionId), { method: 'POST' });
 			const job = payload?.data || payload;
 			invalidateAssistantPreview();
@@ -502,6 +506,14 @@ export async function runDocumentAction(action, documentId, versionId) {
 		}
 		catch (err) {
 			toast(err instanceof Error && err.message ? err.message : 'No se pudo ejecutar la extracción de texto.');
+		}
+		finally {
+			ocrButtons.forEach((btn, idx) => {
+				if (btn.isConnected) {
+					btn.disabled = false;
+					btn.textContent = previousLabels[idx] || 'Extraer texto ahora (OCR)';
+				}
+			});
 		}
 		return;
 	}

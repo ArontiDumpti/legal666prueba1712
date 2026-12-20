@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import type { Response } from 'express';
 import multer from 'multer';
-import { extractDocumentText } from '../../server/documents.ts';
+import { detectMimeFromBuffer, extractDocumentText, needsVisualOcr, stripScannerWatermarks } from '../../server/documents.ts';
 import { extractTextWithGeminiOcr } from '../../server/gemini.ts';
 import {
   PLANS,
@@ -66,7 +66,9 @@ function sanitizeFileName(raw: string): string {
   return (base || 'documento.pdf').slice(0, 180);
 }
 
-function guessMimeType(fileName: string, reported: string): string {
+function guessMimeType(fileName: string, reported: string, buffer?: Buffer): string {
+  const detected = detectMimeFromBuffer(buffer);
+  if (detected) return detected;
   const lower = fileName.toLowerCase();
   if (lower.endsWith('.pdf')) return 'application/pdf';
   if (lower.endsWith('.docx')) return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -74,6 +76,7 @@ function guessMimeType(fileName: string, reported: string): string {
   if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text/plain';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
   return reported || 'application/octet-stream';
 }
 
@@ -105,19 +108,19 @@ async function runTextExtractionPg(params: {
     console.warn('[documents-service] Basic text extraction failed:', err);
   }
 
-  const alnumChars = extractedText.replace(/[^\p{L}\p{N}]+/gu, '').length;
-  const lowerMime = (params.mimeType || '').toLowerCase();
-  const lowerName = (params.fileName || '').toLowerCase();
-  const isPdfOrImage =
-    lowerMime.includes('pdf') ||
-    lowerName.endsWith('.pdf') ||
-    lowerMime.startsWith('image/') ||
-    /\.(png|jpe?g|webp|gif|bmp|tiff?)$/i.test(lowerName);
+  const shouldRunVisualOcr = needsVisualOcr({
+    extractedText,
+    pages,
+    mimeType: params.mimeType,
+    fileName: params.fileName,
+    buffer: params.buffer,
+  });
 
-  if (!extractedText.trim() || (isPdfOrImage && alnumChars < 40)) {
+  if (shouldRunVisualOcr) {
     try {
       const geminiOcr = await extractTextWithGeminiOcr(params.buffer, params.mimeType, params.fileName);
-      if (geminiOcr && geminiOcr.text.trim().length > extractedText.trim().length) {
+      const meaningfulBasicLen = stripScannerWatermarks(extractedText).length;
+      if (geminiOcr && geminiOcr.text.trim().length > 0 && (meaningfulBasicLen < 40 || geminiOcr.text.trim().length >= meaningfulBasicLen)) {
         extractedText = geminiOcr.text;
         pages = geminiOcr.pages;
       }
@@ -574,7 +577,7 @@ export function createDocumentsServiceApp(): express.Express {
     }
 
     const fileName = sanitizeFileName(file.originalname || 'documento.pdf');
-    const mimeType = guessMimeType(fileName, file.mimetype || '');
+    const mimeType = guessMimeType(fileName, file.mimetype || '', file.buffer);
     if (!isAllowedUpload(fileName, mimeType)) {
       res.status(422).json({ message: 'Formato de archivo no admitido. Usa PDF, DOCX, TXT o imagen.' });
       return;
@@ -763,7 +766,7 @@ export function createDocumentsServiceApp(): express.Express {
       return;
     }
     const fileName = sanitizeFileName(file.originalname || 'documento.pdf');
-    const mimeType = guessMimeType(fileName, file.mimetype || '');
+    const mimeType = guessMimeType(fileName, file.mimetype || '', file.buffer);
     if (!isAllowedUpload(fileName, mimeType)) {
       res.status(422).json({ message: 'Formato de archivo no admitido.' });
       return;
@@ -942,7 +945,11 @@ export function createDocumentsServiceApp(): express.Express {
       mimeType: version.mimeType,
       fileName: version.fileName,
     });
-    res.json({ data: serializeProcessingJob(result.job) });
+    res.json({
+      data: serializeProcessingJob(result.job),
+      text: result.extractedText,
+      pages: result.pages,
+    });
   });
 
   const listVersionJobs = asyncHandler(async (req: AuthedRequest, res: Response) => {
