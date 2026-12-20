@@ -19,7 +19,7 @@ export function openDocumentMenu(button, documentId) {
 		['download', 'Descargar'],
 		['versions', 'Ver versiones'],
 	];
-	if (can('documents.write')) actions.push(['edit', 'Editar datos'], ['version', 'Nueva versión'], ['archive', 'Archivar']);
+	if (can('documents.write')) actions.push(['edit', 'Editar datos'], ['version', 'Nueva versión'], ['archive', 'Eliminar']);
 	if (can('documents.process')) actions.push(['ocr', 'Volver a extraer texto']);
 	const menu = document.createElement('div');
 	menu.className = 'row-menu';
@@ -506,9 +506,9 @@ export async function runDocumentAction(action, documentId, versionId) {
 		return;
 	}
 	if (action === 'archive') {
-		if (!window.confirm(`¿Archivar “${doc.title}”? Dejará de aparecer en la biblioteca.`)) return;
-		if (apiMode === 'demo') { documents.splice(documents.indexOf(doc), 1); render(); return toast('Documento archivado.'); }
-		try { await request(paths.archive(doc.id), { method: 'POST' }); toast('Documento archivado.'); await loadApiCollections(); }
-		catch { toast('No se pudo archivar el documento.'); }
+		if (!window.confirm(`¿Eliminar “${doc.title}”? Dejará de aparecer en la biblioteca.`)) return;
+		if (apiMode === 'demo') { documents.splice(documents.indexOf(doc), 1); render(); return toast('Documento eliminado.'); }
+		try { await request(paths.archive(doc.id), { method: 'POST' }); toast('Documento eliminado.'); await loadApiCollections(); }
+		catch { toast('No se pudo eliminar el documento.'); }
 	}
 }
