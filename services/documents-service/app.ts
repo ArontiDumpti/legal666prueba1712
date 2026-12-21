@@ -83,7 +83,13 @@ function guessMimeType(fileName: string, reported: string, buffer?: Buffer): str
 function isAllowedUpload(fileName: string, mimeType: string): boolean {
   if (ALLOWED_EXTENSIONS.test(fileName)) return true;
   const lower = mimeType.toLowerCase();
-  return lower.includes('pdf') || lower.startsWith('text/') || lower.startsWith('image/') || lower.includes('word');
+  return (
+    lower.includes('pdf') ||
+    lower.startsWith('text/') ||
+    lower.startsWith('image/') ||
+    lower.includes('word') ||
+    lower.includes('officedocument')
+  );
 }
 
 async function runTextExtractionPg(params: {

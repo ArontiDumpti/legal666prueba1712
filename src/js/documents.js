@@ -9,13 +9,20 @@ import { apiBase, apiMode, can, clearSession, documents, readSession } from './s
 
 export function findDocument(id) { return documents.find((doc) => doc.id === id); }
 export function closeDocumentMenu() { document.querySelector('[data-document-menu-panel]')?.remove(); }
+function isWordDocument(doc, fileName = '', contentType = '') {
+	const name = String(fileName || doc?.currentVersion?.fileName || doc?.title || '').toLowerCase();
+	const mime = String(contentType || doc?.mimeType || '').toLowerCase();
+	return doc?.type === 'DOC' || doc?.type === 'DOCX' || /\.(docx?|rtf)$/i.test(name) || mime.includes('word') || mime.includes('officedocument.wordprocessingml');
+}
+
 export function openDocumentMenu(button, documentId) {
 	closeDocumentMenu();
 	const doc = findDocument(documentId);
 	if (!doc) return;
+	const previewLabel = isWordDocument(doc) ? 'Vista previa' : 'Ver en PDF';
 	const actions = [
 		['text', 'Ver texto'],
-		['pdf', 'Ver en PDF'],
+		['pdf', previewLabel],
 		['download', 'Descargar'],
 		['versions', 'Ver versiones'],
 	];
@@ -124,6 +131,9 @@ export async function showDocumentPdf(doc, options = {}) {
 	}
 	const sessionId = ++pdfSessionCounter;
 
+	const viewerTitle = dialog.querySelector('[data-viewer-title]');
+	const isWordInitial = isWordDocument(doc, options.fileName);
+	if (viewerTitle) viewerTitle.textContent = isWordInitial ? 'Vista previa Word' : 'Vista PDF';
 	dialog.querySelector('[data-document-label]').textContent = doc.title;
 	toolbar.hidden = true;
 	stage.hidden = true;
@@ -137,15 +147,15 @@ export async function showDocumentPdf(doc, options = {}) {
 	textView.hidden = true;
 	textView.textContent = '';
 	status.hidden = false;
-	status.textContent = 'Cargando PDF…';
+	status.textContent = isWordInitial ? 'Cargando documento Word…' : 'Cargando PDF…';
 	drawIcons(dialog);
 	if (!dialog.open) dialog.showModal();
 
 	const requestedPage = Math.max(1, Number(options.page) || 1);
 	if (apiMode === 'demo') {
 		status.textContent = options.page > 0
-			? `En el modo de demostración no hay un PDF real. La fuente corresponde a la página ${requestedPage}.`
-			: 'En el modo de demostración no hay un PDF real para mostrar.';
+			? `En el modo de demostración no hay un archivo real. La fuente corresponde a la página ${requestedPage}.`
+			: 'En el modo de demostración no hay un archivo real para mostrar.';
 		return;
 	}
 
@@ -157,9 +167,37 @@ export async function showDocumentPdf(doc, options = {}) {
 
 	const versionMeta = {
 		id: versionId,
-		fileName: options.fileName || doc.currentVersion?.fileName || `${doc.title}.pdf`,
+		fileName: options.fileName || doc.currentVersion?.fileName || `${doc.title}${isWordInitial ? '.docx' : '.pdf'}`,
 	};
 	downloadBtn.onclick = () => downloadDocument(doc, versionMeta);
+
+	if (isWordInitial) {
+		try {
+			const textPayload = await request(paths.versionText(doc.id, versionId));
+			if (sessionId !== pdfSessionCounter) return;
+			const extracted = String(textPayload?.data?.text ?? textPayload?.text ?? '').trim();
+			textView.textContent = extracted || 'No se pudo extraer texto de este archivo Word. Usa el botón Descargar para abrirlo en Microsoft Word.';
+			textView.hidden = false;
+			navGroup.hidden = true;
+			zoomOutBtn.hidden = true;
+			zoomInBtn.hidden = true;
+			zoomLabel.hidden = true;
+			fitBtn.hidden = true;
+			toolbar.hidden = false;
+			stage.hidden = false;
+			status.hidden = true;
+		} catch {
+			if (sessionId !== pdfSessionCounter) return;
+			status.textContent = 'No se pudo cargar la vista previa del documento Word. Usa el botón Descargar.';
+			navGroup.hidden = true;
+			zoomOutBtn.hidden = true;
+			zoomInBtn.hidden = true;
+			zoomLabel.hidden = true;
+			fitBtn.hidden = true;
+			toolbar.hidden = false;
+		}
+		return;
+	}
 
 	const token = readSession()?.accessToken;
 	try {
@@ -175,11 +213,35 @@ export async function showDocumentPdf(doc, options = {}) {
 
 		const contentType = (response.headers.get('content-type') || doc.mimeType || '').toLowerCase();
 		const fileName = versionMeta.fileName.toLowerCase();
-		const isImage = contentType.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/.test(fileName);
-		const isText = contentType.startsWith('text/') || /\.(txt|md|csv|json|xml|log)$/.test(fileName);
-		const isPdf = contentType.includes('pdf') || fileName.endsWith('.pdf') || (!isImage && !isText);
+		const isWord = isWordDocument(doc, fileName, contentType);
+		const isImage = !isWord && (contentType.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/.test(fileName));
+		const isText = !isWord && (contentType.startsWith('text/') || /\.(txt|md|csv|json|xml|log)$/.test(fileName));
+		const isPdf = !isWord && (contentType.includes('pdf') || fileName.endsWith('.pdf') || (!isImage && !isText));
+
+		if (isWord) {
+			if (viewerTitle) viewerTitle.textContent = 'Vista previa Word';
+			try {
+				const textPayload = await request(paths.versionText(doc.id, versionId));
+				if (sessionId !== pdfSessionCounter) return;
+				const extracted = String(textPayload?.data?.text ?? textPayload?.text ?? '').trim();
+				textView.textContent = extracted || 'Este documento Word no tiene texto extraído. Usa el botón Descargar para abrirlo.';
+				textView.hidden = false;
+				stage.hidden = false;
+				status.hidden = true;
+			} catch {
+				status.textContent = 'Usa el botón Descargar para abrir este archivo Word.';
+			}
+			navGroup.hidden = true;
+			zoomOutBtn.hidden = true;
+			zoomInBtn.hidden = true;
+			zoomLabel.hidden = true;
+			fitBtn.hidden = true;
+			toolbar.hidden = false;
+			return;
+		}
 
 		if (isImage) {
+			if (viewerTitle) viewerTitle.textContent = 'Vista de imagen';
 			const blob = await response.blob();
 			if (sessionId !== pdfSessionCounter) return;
 			const objectUrl = URL.createObjectURL(blob);
@@ -204,6 +266,7 @@ export async function showDocumentPdf(doc, options = {}) {
 		}
 
 		if (isText) {
+			if (viewerTitle) viewerTitle.textContent = 'Vista de texto';
 			const rawText = await response.text();
 			if (sessionId !== pdfSessionCounter) return;
 			textView.textContent = rawText || 'Archivo vacío.';

@@ -568,11 +568,25 @@ document.addEventListener('click',async(event)=>{
 	document.addEventListener('pointerup',endResize);
 	document.addEventListener('pointercancel',endResize);
 })();
+const syncFileInputUi=(input)=>{
+	const file=input.files?.[0];
+	const label=input.closest('.drop-zone')?.querySelector('[data-dropzone-label]');
+	if(label)label.textContent=file?file.name:(label.dataset.dropzoneLabel||'Selecciona un PDF o Word (.doc, .docx)');
+	if(input.closest('[data-upload-form]')){
+		const title=document.querySelector('[data-upload-form] [name=title]');
+		if(file&&title&&!title.value)title.value=file.name.replace(/\.[^.]+$/,'');
+	}
+};
 document.addEventListener('input',(event)=>{
 	if(event.target.matches('[data-list-search]')){state.query=event.target.value;const position=event.target.selectionStart;const restore=()=>{const input=content().querySelector('[data-list-search]');input?.focus();input?.setSelectionRange(position,position);};if(apiMode==='demo'||state.selectedCaseId){render();restore();return;}clearTimeout(listReloadTimer);listReloadTimer=setTimeout(async()=>{if(state.paging[state.view])state.paging[state.view].page=1;if(state.view==='cases')await loadCasePage();if(state.view==='documents')await loadDocumentPage();restore();},280);}
-	if(event.target.matches('[data-upload-form] input[type=file]')){const file=event.target.files[0];const title=document.querySelector('[data-upload-form] [name=title]');if(file&&!title.value)title.value=file.name.replace(/\.[^.]+$/,'');}
+	if(event.target.matches('[data-upload-form] input[type=file], [data-document-version-form] input[type=file]'))syncFileInputUi(event.target);
+});
+document.addEventListener('reset',(event)=>{
+	const label=event.target?.querySelector?.('[data-dropzone-label]');
+	if(label)label.textContent=label.dataset.dropzoneLabel||'Selecciona un PDF o Word (.doc, .docx)';
 });
 document.addEventListener('change',(event)=>{
+	if(event.target.matches('[data-upload-form] input[type=file], [data-document-version-form] input[type=file]')){syncFileInputUi(event.target);return;}
 	if(event.target.matches('[data-status-filter]')){state.filter=event.target.value;if(apiMode!=='demo'&&(state.view==='cases'||state.view==='documents')){state.paging[state.view].page=1;return state.view==='cases'?loadCasePage():loadDocumentPage();}window.requestAnimationFrame(()=>render());return;}
 	if(event.target.matches('[data-case-form-matter]')){syncCaseFormSubMatters(event.target.value);return;}
 	if(event.target.matches('[data-case-form-submatter]')){const hint=document.querySelector('[data-case-form-submatter-hint]');if(hint){const current=findSubMatter(event.target.value);hint.textContent=current?current.description:'';hint.hidden=!current;}return;}
@@ -725,12 +739,12 @@ document.addEventListener('submit',async(event)=>{
 		doc.title=payload.title;doc.description=payload.description;form.closest('dialog').close();toast('Datos del documento actualizados.');render();
 	}
 	if(event.target.matches('[data-document-version-form]')){
-		event.preventDefault();const form=event.target,data=new FormData(form),file=data.get('file'),doc=findDocument(data.get('documentId'));if(!doc)return;if(!(file instanceof File)||file.size>25*1024*1024)return toast('El archivo supera el límite de 25 MB.');
+		event.preventDefault();const form=event.target,data=new FormData(form),file=data.get('file'),doc=findDocument(data.get('documentId'));if(!doc)return;if(!(file instanceof File)||file.size>25*1024*1024)return toast('El archivo supera el límite de 25 MB.');if(!/\.(pdf|docx?)$/i.test(file.name)&&!/(pdf|msword|wordprocessingml)/i.test(file.type||''))return toast('Formato no admitido. Usa archivos PDF, .doc o .docx.');
 		if(apiMode!=='demo'){data.delete('documentId');try{await request(`${paths.versions(doc.id)}`,{method:'POST',body:data});await loadApiCollections();}catch(error){return toast(error?.message && !String(error.message).startsWith('API ') ? error.message : 'No se pudo cargar la nueva versión.');}form.closest('dialog').close();form.reset();toast(can('documents.process') ? 'Nueva versión cargada. La extracción de texto volverá a ejecutarse.' : 'Nueva versión cargada. En el plan Free queda guardada, sin OCR.');return;}
 		doc.status='processing';doc.size=`${Math.max(1,Math.round(file.size/1024))} KB`;doc.date='Ahora';doc.type=file.name.split('.').pop().toUpperCase();form.closest('dialog').close();form.reset();toast('Nueva versión cargada.');render();
 	}
 	if(event.target.matches('[data-upload-form]')){
-		event.preventDefault();const form=event.target,data=new FormData(form),file=data.get('file');if(!(file instanceof File)||file.size>25*1024*1024)return toast('El archivo supera el límite de 25 MB.');
+		event.preventDefault();const form=event.target,data=new FormData(form),file=data.get('file');if(!(file instanceof File)||file.size>25*1024*1024)return toast('El archivo supera el límite de 25 MB.');if(!/\.(pdf|docx?)$/i.test(file.name)&&!/(pdf|msword|wordprocessingml)/i.test(file.type||''))return toast('Formato no admitido. Usa archivos PDF, .doc o .docx.');
 		if(apiMode!=='demo'){try{await request('/documentos/archivo',{method:'POST',body:data});await loadApiCollections();}catch(error){return toast(error?.message && !String(error.message).startsWith('API ') ? error.message : 'No se pudo cargar el documento. Revisa el expediente y el archivo.');}form.closest('dialog').close();form.reset();toast(can('documents.process') ? 'Documento cargado. El texto ya quedó extraído para consultar.' : 'Documento cargado. En el plan Free queda guardado, sin OCR ni búsqueda.');return;}
 		const related=cases.find((item)=>item.id===data.get('caseId'));documents.unshift({id:`doc-${Date.now()}`,title:data.get('title'),caseId:data.get('caseId'),caseName:related?.title||'Expediente',type:file.name.split('.').pop().toUpperCase(),status:'processing',date:'Ahora',size:`${Math.max(1,Math.round(file.size/1024))} KB`,owner:'Mariana García'});form.closest('dialog').close();form.reset();toast('Documento cargado. El OCR comenzará en breve.');if(['documents','dashboard'].includes(state.view))render();
 	}

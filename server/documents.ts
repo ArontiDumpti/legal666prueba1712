@@ -1,3 +1,5 @@
+import mammoth from 'mammoth';
+import WordExtractor from 'word-extractor';
 import { extractText } from 'unpdf';
 import { db, newId, serializeDocument } from './store.ts';
 import type { DocumentChunkRecord, DocumentRecord, DocumentVersionRecord, RagSource } from './types.ts';
@@ -85,6 +87,31 @@ export function detectMimeFromBuffer(buffer: Buffer | null | undefined): string 
   ) {
     return 'image/webp';
   }
+  // Legacy MS Word (.doc) OLE2 Compound File: D0 CF 11 E0 A1 B1 1A E1
+  if (
+    buffer.byteLength >= 8 &&
+    buffer[0] === 0xd0 &&
+    buffer[1] === 0xcf &&
+    buffer[2] === 0x11 &&
+    buffer[3] === 0xe0 &&
+    buffer[4] === 0xa1 &&
+    buffer[5] === 0xb1 &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0xe1
+  ) {
+    return 'application/msword';
+  }
+  // OOXML Word (.docx): ZIP header (PK\x03\x04) containing word/ entries
+  if (
+    buffer.byteLength >= 30 &&
+    buffer[0] === 0x50 &&
+    buffer[1] === 0x4b &&
+    buffer[2] === 0x03 &&
+    buffer[3] === 0x04 &&
+    (buffer.includes('word/document.xml') || buffer.includes('word/'))
+  ) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
   return null;
 }
 
@@ -127,6 +154,69 @@ export function needsVisualOcr(params: {
   return false;
 }
 
+function decodeRtfToText(rawRtf: string): string {
+  const cp1252Map: Record<number, string> = {
+    0x80: '€', 0x82: '‚', 0x83: 'ƒ', 0x84: '„', 0x85: '…', 0x91: '‘',
+    0x92: '’', 0x93: '“', 0x94: '”', 0x95: '•', 0x96: '–', 0x97: '—',
+  };
+  let text = rawRtf
+    .replace(/\{\\\*(?:[^{}]|\{[^{}]*\})*\}/g, ' ')
+    .replace(/\{\\(?:fonttbl|colortbl|stylesheet|info|pict|header|footer)[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, ' ')
+    .replace(/\\par[d]?/g, '\n')
+    .replace(/\\line\b/g, '\n')
+    .replace(/\\tab\b/g, '\t')
+    .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return cp1252Map[code] ?? String.fromCharCode(code);
+    })
+    .replace(/\\u(-?\d+)\??/g, (_, num: string) => {
+      const code = Number.parseInt(num, 10);
+      return String.fromCharCode(code < 0 ? code + 65536 : code);
+    })
+    .replace(/\\[a-zA-Z]+-?\d* ?/g, '')
+    .replace(/[{}]/g, '');
+  return cleanPageText(text);
+}
+
+function splitWordPages(rawText: string): { text: string; pages: string[] } {
+  const pages = rawText
+    .split('\f')
+    .map(cleanPageText)
+    .filter((p) => p.length > 0);
+  if (pages.length === 0) return { text: '', pages: [] };
+  return { text: pages.join('\n\n').trim(), pages };
+}
+
+async function extractDocxText(buffer: Buffer): Promise<{ text: string; pages: string[] }> {
+  const result = await mammoth.extractRawText({ buffer });
+  return splitWordPages(String(result?.value ?? ''));
+}
+
+async function extractLegacyDocText(buffer: Buffer): Promise<{ text: string; pages: string[] }> {
+  // Handle RTF files saved with .doc extension (common in MS Word)
+  const head = buffer.subarray(0, 16).toString('latin1').trimStart();
+  if (head.startsWith('{\\rtf')) {
+    return splitWordPages(decodeRtfToText(buffer.toString('latin1')));
+  }
+
+  const extractor = new WordExtractor();
+  const extracted = await extractor.extract(buffer);
+  const sections: string[] = [];
+  const pushUnique = (part: string | undefined | null) => {
+    const cleaned = cleanPageText(String(part ?? ''));
+    if (cleaned && !sections.includes(cleaned)) sections.push(cleaned);
+  };
+
+  pushUnique(extracted.getHeaders?.({ includeFooters: false }));
+  pushUnique(extracted.getBody());
+  pushUnique(extracted.getTextboxes?.({ includeHeadersAndFooters: false }));
+  pushUnique(extracted.getFootnotes?.());
+  pushUnique(extracted.getEndnotes?.());
+  pushUnique(extracted.getFooters?.());
+
+  return splitWordPages(sections.join('\n\n'));
+}
+
 export async function extractDocumentText(
   buffer: Buffer,
   mimeType: string,
@@ -147,11 +237,55 @@ export async function extractDocumentText(
     return { text: combined, pages };
   }
 
+  const isDocx =
+    detected === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    lowerMime.includes('wordprocessingml') ||
+    lowerName.endsWith('.docx');
+  const isDoc =
+    detected === 'application/msword' ||
+    lowerMime.includes('msword') ||
+    lowerName.endsWith('.doc');
+
+  if (isDocx) {
+    try {
+      const res = await extractDocxText(buffer);
+      if (res.text) return res;
+    } catch (err) {
+      console.warn('[documents] mammoth .docx extraction failed, attempting .doc fallback:', err);
+    }
+    try {
+      const fallback = await extractLegacyDocText(buffer);
+      if (fallback.text) return fallback;
+    } catch {
+      /* ignore fallback error */
+    }
+    return { text: '', pages: [] };
+  }
+
+  if (isDoc) {
+    try {
+      const res = await extractLegacyDocText(buffer);
+      if (res.text) return res;
+    } catch (err) {
+      console.warn('[documents] word-extractor .doc extraction failed, attempting .docx fallback:', err);
+    }
+    try {
+      const fallback = await extractDocxText(buffer);
+      if (fallback.text) return fallback;
+    } catch {
+      /* ignore fallback error */
+    }
+    return { text: '', pages: [] };
+  }
+
   if (
     lowerMime.startsWith('text/') ||
     /\.(txt|md|markdown|csv|json|xml|log|rtf)$/i.test(lowerName)
   ) {
     const raw = buffer.toString('utf8');
+    if (lowerName.endsWith('.rtf') || raw.trimStart().startsWith('{\\rtf')) {
+      return splitWordPages(decodeRtfToText(buffer.toString('latin1')));
+    }
     const pages = raw.split('\f').map(cleanPageText);
     const combined = pages.filter((p) => p.length > 0).join('\n\n').trim();
     return { text: combined, pages };

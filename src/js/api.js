@@ -109,10 +109,21 @@ function mapCase(item) {
 }
 
 function mapDocument(item) {
+	const mime = String(item.mimeType || '').toLowerCase();
+	const name = String(item.currentVersion?.fileName || item.title || '').toLowerCase();
+	const type = mime.includes('wordprocessingml') || name.endsWith('.docx')
+		? 'DOCX'
+		: mime.includes('msword') || name.endsWith('.doc')
+			? 'DOC'
+			: mime.includes('image') || /\.(png|jpe?g|webp|gif|bmp|tiff?)$/.test(name)
+				? 'IMG'
+				: mime.startsWith('text/') || /\.(txt|md|csv)$/.test(name)
+					? 'TXT'
+					: 'PDF';
 	return {
 		...item,
 		caseName: cases.find((caseItem) => caseItem.id === item.caseId)?.title || 'Expediente',
-		type: item.mimeType?.includes('word') ? 'DOCX' : item.mimeType?.includes('image') ? 'IMG' : 'PDF',
+		type,
 		date: formatWhen(item.createdAt),
 		size: item.sizeBytes ? `${Math.max(1, Math.round(item.sizeBytes / 1024))} KB` : '—',
 		owner: 'Equipo legal',
